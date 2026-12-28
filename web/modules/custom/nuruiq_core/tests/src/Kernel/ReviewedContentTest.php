@@ -7,7 +7,9 @@ namespace Drupal\Tests\nuruiq_core\Kernel;
 use Drupal\content_moderation\Form\EntityModerationForm;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Session\AnonymousUserSession;
 use Drupal\file\Entity\File;
+use Drupal\node\Form\NodeRevisionRevertForm;
 use Drupal\node\NodeInterface;
 use Drupal\TestTools\Attribute\ShareEnvironment;
 use PHPUnit\Framework\Attributes\Group;
@@ -20,6 +22,32 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 #[RunTestsInSeparateProcesses]
 #[ShareEnvironment]
 final class ReviewedContentTest extends ExportedConfigTestBase {
+
+  /**
+   * An editor cannot put an old revision back online without a review.
+   */
+  public function testRevertingCreatesDraft(): void {
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+    $node = $this->createReport('published', 'public');
+    $first = $node->getRevisionId();
+    $node->set('field_access_level', 'restricted')->set('moderation_state', 'published')->setNewRevision();
+    $node->save();
+
+    $editor = $this->accountWithRole('editor');
+    $this->container->get('current_user')->setAccount($editor);
+    $old = $storage->loadRevision($first);
+    $this->assertTrue($old->access('revert revision', $editor));
+    $form_state = (new FormState())->addBuildInfo('args', [$old])->setValues(['confirm' => 1, 'op' => 'Revert']);
+    $form = $this->container->get('class_resolver')->getInstanceFromDefinition(NodeRevisionRevertForm::class);
+    $this->container->get('form_builder')->submitForm($form, $form_state);
+
+    $latest = $storage->loadRevision($storage->getLatestRevisionId($node->id()));
+    $this->assertSame('draft', $latest->get('moderation_state')->value);
+    $this->assertSame('public', $latest->get('field_access_level')->value);
+    $current = $storage->loadUnchanged($node->id());
+    $this->assertSame('restricted', $current->get('field_access_level')->value);
+    $this->assertFalse($current->access('view', new AnonymousUserSession()));
+  }
 
   /**
    * An editor may publish approved content, but not alter it on the way.

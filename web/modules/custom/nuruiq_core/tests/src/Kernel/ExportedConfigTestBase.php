@@ -66,6 +66,7 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
    * ID key and config prefix per entity type, in dependency order.
    */
   private const array CONFIG_ENTITIES = [
+    'date_format' => ['id', 'core.date_format.'],
     'node_type' => ['type', 'node.type.'],
     'taxonomy_vocabulary' => ['vid', 'taxonomy.vocabulary.'],
     'filter_format' => ['format', 'filter.format.'],

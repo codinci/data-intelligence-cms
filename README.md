@@ -29,7 +29,7 @@ Draft → Editorial Review → Approved → Published → Archived → (restore)
 | Administrator | Everything |
 | Public | Read published public content |
 
-Changing anything published starts a new draft, which goes through review while the old version stays online.
+Changing anything published starts a new draft, which goes through review while the old version stays online. So does reverting to an old revision.
 
 ## Common tasks
 
