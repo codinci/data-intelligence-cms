@@ -8,4 +8,5 @@
 - After changing `DocumentGrants`, existing sites need a rebuild: add a deploy hook, and extend `DocumentAccessTest` for direct access and listings.
 - After enabling or removing a module, update the list in `ExportedConfigTestBase`; a test checks it.
 - No slow work and no calls to other services during a web request. Use a queue.
+- `composer.json` lifts `masterminds/html5` above the version that `drupal/core-recommended` pins, because of security advisories of 2026-12-28. Remove the line once a Drupal release has a fixed version.
 - Tests run on what is in the image. Rebuild first.
