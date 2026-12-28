@@ -14,6 +14,16 @@ use Drupal\nuruiq_core\Access\DocumentGrants;
 final class DocumentPayload {
 
   /**
+   * Whether the engine should have this revision.
+   */
+  public static function isSendable(NodeInterface $node): bool {
+    return $node->hasField('field_document')
+      && !$node->get('field_document')->isEmpty()
+      && $node->isPublished()
+      && $node->isDefaultRevision();
+  }
+
+  /**
    * Builds the metadata part.
    *
    * @throws \RuntimeException

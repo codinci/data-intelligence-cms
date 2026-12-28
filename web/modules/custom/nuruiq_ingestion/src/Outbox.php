@@ -6,6 +6,7 @@ namespace Drupal\nuruiq_ingestion;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\IntegrityConstraintViolationException;
 use Drupal\nuruiq_core\Processing\ProcessingStatus;
 use Drupal\nuruiq_core\Processing\ProcessingStatusRepository;
 
@@ -28,22 +29,35 @@ final class Outbox {
 
   /**
    * Schedules a published revision for sending.
+   *
+   * Does nothing if a newer revision is known: callers may have loaded the
+   * document before somebody else published it again.
    */
   public function add(int $nid, int $vid, string $correlation_id): void {
     $transaction = $this->database->startTransaction();
     try {
-      $this->database->merge(self::TABLE)
-        ->key('nid', $nid)
-        ->fields([
-          'vid' => $vid,
-          'phase' => Phase::Send->value,
-          'attempts' => 0,
-          'next_attempt' => $this->time->getCurrentTime(),
-          'error_code' => NULL,
-          'correlation_id' => $correlation_id,
-        ])
-        ->execute();
-      $this->status->set($nid, $vid, ProcessingStatus::Queued);
+      $fields = [
+        'vid' => $vid,
+        'phase' => Phase::Send->value,
+        'attempts' => 0,
+        'next_attempt' => $this->time->getCurrentTime(),
+        'error_code' => NULL,
+        'correlation_id' => $correlation_id,
+      ];
+      $scheduled = $this->replaceOlder($nid, $vid, $fields);
+      if (!$scheduled && !$this->exists($nid)) {
+        try {
+          $this->database->insert(self::TABLE)->fields(['nid' => $nid] + $fields)->execute();
+          $scheduled = TRUE;
+        }
+        catch (IntegrityConstraintViolationException) {
+          // Somebody else inserted the row a moment ago.
+          $scheduled = $this->replaceOlder($nid, $vid, $fields);
+        }
+      }
+      if ($scheduled) {
+        $this->status->set($nid, $vid, ProcessingStatus::Queued);
+      }
     }
     catch (\Exception $exception) {
       $transaction->rollBack();
@@ -52,11 +66,59 @@ final class Outbox {
   }
 
   /**
-   * Forgets a document that is gone or no longer published.
+   * Schedules the revision that is already in the outbox once more.
+   *
+   * @return bool
+   *   FALSE if the outbox does not know the document.
    */
-  public function remove(int $nid): void {
-    $this->database->delete(self::TABLE)->condition('nid', $nid)->execute();
-    $this->status->delete($nid);
+  public function retry(int $nid): bool {
+    $transaction = $this->database->startTransaction();
+    try {
+      $known = $this->database->update(self::TABLE)
+        ->fields([
+          'phase' => Phase::Send->value,
+          'attempts' => 0,
+          'next_attempt' => $this->time->getCurrentTime(),
+          'error_code' => NULL,
+        ])
+        ->condition('nid', $nid)
+        ->execute();
+      if ($known) {
+        // The update locked the row, so the revision cannot change now.
+        $vid = $this->database->select(self::TABLE, 'o')->fields('o', ['vid'])->condition('nid', $nid)->execute()->fetchField();
+        $this->status->set($nid, (int) $vid, ProcessingStatus::Queued);
+      }
+    }
+    catch (\Exception $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    return (bool) $known;
+  }
+
+  /**
+   * Forgets a document that is gone or no longer published.
+   *
+   * @param int $nid
+   *   The node ID.
+   * @param int|null $vid
+   *   Only forget it if this is still the revision in the outbox.
+   */
+  public function remove(int $nid, ?int $vid = NULL): void {
+    $transaction = $this->database->startTransaction();
+    try {
+      $query = $this->database->delete(self::TABLE)->condition('nid', $nid);
+      if ($vid !== NULL) {
+        $query->condition('vid', $vid);
+      }
+      if ($query->execute()) {
+        $this->status->delete($nid);
+      }
+    }
+    catch (\Exception $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
   /**
@@ -126,6 +188,28 @@ final class Outbox {
       throw $exception;
     }
     return (bool) $updated;
+  }
+
+  /**
+   * Overwrites the row of a document unless it is about a newer revision.
+   */
+  private function replaceOlder(int $nid, int $vid, array $fields): bool {
+    return (bool) $this->database->update(self::TABLE)
+      ->fields($fields)
+      ->condition('nid', $nid)
+      ->condition('vid', $vid, '<=')
+      ->execute();
+  }
+
+  /**
+   * Whether the outbox has a row for a document.
+   */
+  private function exists(int $nid): bool {
+    return (bool) $this->database->select(self::TABLE, 'o')
+      ->fields('o', ['nid'])
+      ->condition('nid', $nid)
+      ->execute()
+      ->fetchField();
   }
 
 }

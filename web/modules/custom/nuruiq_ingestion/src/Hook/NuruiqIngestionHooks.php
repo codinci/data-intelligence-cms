@@ -6,6 +6,7 @@ namespace Drupal\nuruiq_ingestion\Hook;
 
 use Drupal\Core\Hook\Attribute\Hook;
 use Drupal\node\NodeInterface;
+use Drupal\nuruiq_ingestion\DocumentPayload;
 use Drupal\nuruiq_ingestion\Outbox;
 use Symfony\Component\HttpFoundation\RequestStack;
 
@@ -29,7 +30,7 @@ final class NuruiqIngestionHooks {
     if (!$node->hasField('field_document') || !$node->isDefaultRevision()) {
       return;
     }
-    if ($node->isPublished() && !$node->get('field_document')->isEmpty()) {
+    if (DocumentPayload::isSendable($node)) {
       $this->outbox->add((int) $node->id(), (int) $node->getRevisionId(), $this->correlationId());
     }
     else {

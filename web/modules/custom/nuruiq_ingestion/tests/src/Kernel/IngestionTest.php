@@ -13,6 +13,7 @@ use Drupal\nuruiq_core\Processing\ProcessingStatus;
 use Drupal\nuruiq_core\Processing\ProcessingStatusRepository;
 use Drupal\nuruiq_ingestion\Command\RetryCommand;
 use Drupal\nuruiq_ingestion\Dispatcher;
+use Drupal\nuruiq_ingestion\Outbox;
 use Drupal\nuruiq_ingestion\RequestSigner;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\Tests\nuruiq_core\Kernel\ExportedConfigTestBase;
@@ -97,6 +98,13 @@ final class IngestionTest extends ExportedConfigTestBase {
    */
   private function request(int $index): RequestInterface {
     return $this->sent[$index]['request'];
+  }
+
+  /**
+   * Returns the methods of all requests that were sent.
+   */
+  private function sentMethods(): array {
+    return array_map(static fn (array $sent): string => $sent['request']->getMethod(), $this->sent);
   }
 
   /**
@@ -298,6 +306,7 @@ final class IngestionTest extends ExportedConfigTestBase {
     yield 'job failed' => [200, ['error_code' => 'malformed_file'], 'malformed_file'];
     yield 'refused' => [422, ['type' => 'urn:nuruiq:problem:invalid_metadata'], 'invalid_metadata'];
     yield 'unknown refusal' => [418, [], 'http_418'];
+    yield 'not what was agreed' => [200, ['status' => 'splendid'], 'invalid_response'];
     yield 'newer known' => [200, ['revision_id' => 99999], 'revision_outdated'];
   }
 
@@ -350,6 +359,74 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->answer($node, 'completed');
     $this->assertSame(1, $this->dispatch());
     $this->assertStatus('completed', $node);
+  }
+
+  /**
+   * Being refused while waiting is visible, unlike an outage.
+   */
+  public function testRefusalWhilePollingIsVisible(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'processing', 202);
+    $this->dispatch();
+    $this->engine->append(new Response(401, [], Json::encode(['type' => 'urn:nuruiq:problem:invalid_signature'])));
+    $this->dispatch(10);
+    $this->assertStatus('failed', $node);
+  }
+
+  /**
+   * Somebody who loaded an old revision cannot replace a newer one.
+   */
+  public function testOldRevisionCannotReplaceNewer(): void {
+    $node = $this->createDocument();
+    $nid = (int) $node->id();
+    $old = (int) $node->getRevisionId();
+    $node->set('field_access_level', 'restricted')->setNewRevision();
+    $node->save();
+    $outbox = $this->container->get(Outbox::class);
+
+    $outbox->add($nid, $old, 'late-request');
+    $this->assertSame((int) $node->getRevisionId(), $outbox->due(1)[0]->vid);
+    // A retry repeats what is in the outbox, whatever that is by now.
+    $this->assertTrue($outbox->retry($nid));
+    $this->assertSame((int) $node->getRevisionId(), $outbox->due(1)[0]->vid);
+    // An outdated removal does not remove it either.
+    $outbox->remove($nid, $old);
+    $this->assertCount(1, $outbox->due(1));
+  }
+
+  /**
+   * The worker repairs a row that names an old revision or a hidden document.
+   */
+  public function testWorkerRepairsOutdatedRows(): void {
+    $database = $this->container->get('database');
+    $node = $this->createDocument();
+    $database->update('nuruiq_outbox')->fields(['vid' => 0])->execute();
+    $this->dispatch();
+    $this->assertSame([], $this->sentMethods());
+    $this->assertStatus('queued', $node);
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $this->assertStatus('completed', $node);
+
+    $row = $database->query('SELECT * FROM {nuruiq_outbox}')->fetchAssoc();
+    $node->set('moderation_state', 'archived')->save();
+    $database->insert('nuruiq_outbox')->fields(['phase' => 'send'] + $row)->execute();
+    $this->dispatch();
+    $this->assertSame(['POST'], $this->sentMethods());
+    $this->assertStatus('not_submitted', $node);
+  }
+
+  /**
+   * Documents published before the module existed can be sent by hand.
+   */
+  public function testRetryFindsForgottenDocuments(): void {
+    $published = $this->createDocument();
+    $draft = $this->createDocument('draft');
+    $this->container->get('database')->truncate('nuruiq_outbox')->execute();
+    $command = $this->container->get('class_resolver')->getInstanceFromDefinition(RetryCommand::class);
+    $command(new NullOutput(), [(string) $published->id(), (string) $draft->id(), '99999']);
+    $due = $this->container->get(Outbox::class)->due(9);
+    $this->assertSame([(int) $published->id()], array_column($due, 'nid'));
   }
 
   /**

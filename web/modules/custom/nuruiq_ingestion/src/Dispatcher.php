@@ -70,8 +70,12 @@ final class Dispatcher {
     try {
       $node = $this->entityTypeManager->getStorage('node')->loadUnchanged($item->nid);
       // Check again now: the row may describe a state that has passed.
-      if (!$node instanceof NodeInterface || !$node->isPublished() || (int) $node->getRevisionId() !== $item->vid) {
-        $this->fail($item, 'not_current');
+      if (!$node instanceof NodeInterface || !DocumentPayload::isSendable($node)) {
+        $this->outbox->remove($item->nid, $item->vid);
+        return;
+      }
+      if ((int) $node->getRevisionId() !== $item->vid) {
+        $this->outbox->add($item->nid, (int) $node->getRevisionId(), $item->correlationId);
         return;
       }
       $item->phase === Phase::Send ? $this->send($item, $node) : $this->poll($item, $node);
@@ -119,8 +123,11 @@ final class Dispatcher {
       // The engine lost it, for example after restoring a backup.
       $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
     }
-    else {
+    elseif ($response->mayPass()) {
       $this->retryOrFail($item, $response->errorCode());
+    }
+    else {
+      $this->fail($item, $response->errorCode());
     }
   }
 
@@ -131,7 +138,7 @@ final class Dispatcher {
     $revision = $response->data['revision_id'] ?? NULL;
     $status = is_string($response->data['status'] ?? NULL) ? ProcessingStatus::tryFrom($response->data['status']) : NULL;
     if (!is_int($revision) || !$status) {
-      $this->retryOrFail($item, 'invalid_response');
+      $this->fail($item, 'invalid_response');
       return;
     }
     if ($revision < $item->vid) {
