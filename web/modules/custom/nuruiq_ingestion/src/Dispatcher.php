@@ -6,7 +6,6 @@ namespace Drupal\nuruiq_ingestion;
 
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Lock\LockBackendInterface;
-use Drupal\file\FileInterface;
 use Drupal\node\NodeInterface;
 use Drupal\nuruiq_core\Processing\ProcessingStatus;
 use Psr\Log\LoggerInterface;
@@ -72,12 +71,16 @@ final class Dispatcher {
       // Check again now: the row may describe a state that has passed.
       if (!$node instanceof NodeInterface || !DocumentPayload::isSendable($node)) {
         $item->phase === Phase::Remove
-          ? $this->remove($item)
+          ? $this->withdraw($item, $item->vid)
           : $this->outbox->withdraw($item->nid, $item->vid, $item->correlationId, !$node, $item->token);
         return;
       }
       if ($item->phase === Phase::Remove || (int) $node->getRevisionId() !== $item->vid) {
         $this->outbox->add($item->nid, (string) $node->uuid(), (int) $node->getRevisionId(), $item->correlationId);
+        return;
+      }
+      if ($item->withdrawnVid !== NULL) {
+        $this->withdraw($item, $item->withdrawnVid);
         return;
       }
       $item->phase === Phase::Send ? $this->send($item, $node) : $this->poll($item, $node);
@@ -93,26 +96,26 @@ final class Dispatcher {
   }
 
   /**
-   * Has the engine delete a document.
+   * Has the engine delete a document up to a revision.
    */
-  private function remove(OutboxItem $item): void {
-    $response = $this->engine->remove($item->uuid, $item->vid, $item->correlationId);
-    if ($response->code === 204) {
-      $this->outbox->forget($item);
-      return;
+  private function withdraw(OutboxItem $item, int $vid): void {
+    $response = $this->engine->remove($item->uuid, $vid, $item->correlationId);
+    if ($response->code !== 204) {
+      $this->retryOrFail($item, $response->errorCode());
     }
-    $this->retryOrFail($item, $response->errorCode());
+    elseif ($item->phase === Phase::Remove) {
+      $this->outbox->forget($item);
+    }
+    else {
+      $this->outbox->withdrawn($item);
+    }
   }
 
   /**
    * Sends a document.
    */
   private function send(OutboxItem $item, NodeInterface $node): void {
-    $file = $node->get('field_document')->entity;
-    if (!$file instanceof FileInterface) {
-      $this->fail($item, 'file_missing');
-      return;
-    }
+    $file = DocumentPayload::file($node) ?? throw new \LogicException('Sendable documents have a file.');
     $response = $this->engine->register($this->payload->build($node, $file), $file->getFileUri(), $item->correlationId);
     if ($response->code === 200 || $response->code === 202) {
       $this->follow($item, $node, $response, 0);
@@ -185,10 +188,10 @@ final class Dispatcher {
       $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), error_code: $error_code);
       return;
     }
-    if ($item->phase === Phase::Remove) {
-      $this->logger->error('The engine still has document @nid, revision @vid, which is no longer published: @code (@correlation_id)', [
+    if ($item->withdrawnVid !== NULL) {
+      $this->logger->error('The engine may still have document @nid up to revision @vid, which was withdrawn: @code (@correlation_id)', [
         '@nid' => $item->nid,
-        '@vid' => $item->vid,
+        '@vid' => $item->withdrawnVid,
         '@code' => $error_code,
         '@correlation_id' => $item->correlationId,
       ]);

@@ -17,6 +17,9 @@ final readonly class OutboxItem {
     public Phase $phase,
     public int $attempts,
     public string $correlationId,
+    // Set while the engine has not confirmed that it forgot everything up to
+    // this revision. Then this comes before the next step.
+    public ?int $withdrawnVid,
   ) {}
 
 }

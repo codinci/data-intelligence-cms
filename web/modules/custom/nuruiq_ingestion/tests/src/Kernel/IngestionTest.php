@@ -314,10 +314,72 @@ final class IngestionTest extends ExportedConfigTestBase {
     });
     $this->dispatch();
     $this->assertStatus('queued', $node);
+    // The answer was about the past, so the removal is repeated first.
+    $this->engine->append(new Response(204));
+    $this->dispatch();
     $this->answer($node, 'completed');
     $this->dispatch();
-    $this->assertSame(['POST', 'DELETE', 'POST'], $this->sentMethods());
+    $this->assertSame(['POST', 'DELETE', 'DELETE', 'POST'], $this->sentMethods());
     $this->assertStatus('completed', $node);
+  }
+
+  /**
+   * Publishing again does not cancel a removal that is still due.
+   */
+  public function testRemovalSurvivesNewPublication(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $node->set('moderation_state', 'archived')->save();
+    $this->engine->append(new Response(503));
+    $this->dispatch();
+    $this->publishChanges($node->set('field_access_level', 'restricted'));
+    $this->assertStatus('queued', $node);
+
+    // Not even an engine that stays away for long ends it.
+    for ($i = 0; $i < 12; $i++) {
+      $this->engine->append(new Response(500));
+      $this->assertSame(1, $this->dispatch(3600));
+    }
+    $this->engine->append(new Response(204));
+    $this->dispatch(3600);
+    $this->assertSame('DELETE', $this->request(14)->getMethod());
+    // Everything before the new edition, which includes its drafts.
+    $before = (int) $node->getRevisionId() - 1;
+    $this->assertStringEndsWith("/revisions/$before", (string) $this->request(14)->getUri());
+
+    // Then the new edition follows, with all its attempts, and may fail.
+    $this->engine->append(new Response(422, [], Json::encode(['type' => 'urn:nuruiq:problem:invalid_metadata'])));
+    $this->dispatch();
+    $this->assertSame('POST', $this->request(15)->getMethod());
+    $this->assertStatus('failed', $node);
+    $this->assertSame(0, $this->dispatch(86400));
+  }
+
+  /**
+   * Deleting the file withdraws the documents that show it.
+   */
+  public function testDeletedFileIsRemoved(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $node->get('field_document')->entity->delete();
+    $this->assertStatus('removing', $node);
+    $this->engine->append(new Response(204));
+    $this->assertSame(1, $this->dispatch());
+    $this->assertSame(['POST', 'DELETE'], $this->sentMethods());
+    $this->assertStatus('not_submitted', $node);
+  }
+
+  /**
+   * A file that cannot be read is a failure and not a withdrawal.
+   */
+  public function testUnreadableFileIsNotRemoved(): void {
+    $node = $this->createDocument();
+    unlink((string) File::load($node->get('field_document')->target_id)?->getFileUri());
+    $this->dispatch();
+    $this->assertSame([], $this->sent);
+    $this->assertStatus('queued', $node);
   }
 
   /**
@@ -342,22 +404,29 @@ final class IngestionTest extends ExportedConfigTestBase {
     $outbox = $this->container->get(Outbox::class);
     $outbox->withdraw((int) $node->id(), 1, 'late-request', deleted: TRUE);
     $this->assertSame((int) $node->getRevisionId(), $outbox->due(1)[0]->vid);
-    // The document is online, so the worker repairs this.
+    // The document is online, so the worker repairs this. It withdraws only
+    // what came before.
     $this->dispatch();
     $this->assertSame([], $this->sent);
     $this->assertStatus('queued', $node);
+    $this->assertSame((int) $node->getRevisionId() - 1, $outbox->due(1)[0]->withdrawnVid);
   }
 
   /**
-   * The update adds the UUID of every known document.
+   * The update adds the UUID of every document and sends it again.
    */
   public function testUpdateFromFirstVersion(): void {
     $node = $this->createDocument();
-    $database = $this->container->get('database');
-    $database->schema()->dropField('nuruiq_outbox', 'uuid');
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $schema = $this->container->get('database')->schema();
+    $schema->dropField('nuruiq_outbox', 'uuid');
+    $schema->dropField('nuruiq_outbox', 'withdrawn_vid');
     $this->container->get('module_handler')->loadInclude('nuruiq_ingestion', 'install');
     nuruiq_ingestion_update_11001();
-    $this->assertSame($node->uuid(), $this->container->get(Outbox::class)->due(1)[0]->uuid);
+    $due = $this->container->get(Outbox::class)->due(1);
+    $this->assertSame([$node->uuid(), Phase::Send], [$due[0]->uuid, $due[0]->phase]);
+    $this->assertStatus('queued', $node);
   }
 
   /**

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Drupal\nuruiq_ingestion\Hook;
 
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Hook\Attribute\Hook;
+use Drupal\file\FileInterface;
 use Drupal\node\NodeInterface;
 use Drupal\nuruiq_ingestion\DocumentPayload;
 use Drupal\nuruiq_ingestion\Outbox;
@@ -20,6 +22,7 @@ final class NuruiqIngestionHooks {
   public function __construct(
     private readonly Outbox $outbox,
     private readonly RequestStack $requestStack,
+    private readonly EntityTypeManagerInterface $entityTypeManager,
   ) {}
 
   /**
@@ -46,6 +49,22 @@ final class NuruiqIngestionHooks {
   #[Hook('node_delete')]
   public function nodeDeleted(NodeInterface $node): void {
     $this->outbox->withdraw((int) $node->id(), (int) $node->getRevisionId(), $this->correlationId(), deleted: TRUE);
+  }
+
+  /**
+   * Implements hook_ENTITY_TYPE_delete() for files.
+   *
+   * The documents keep a reference to nothing and are not saved again.
+   */
+  #[Hook('file_delete')]
+  public function fileDeleted(FileInterface $file): void {
+    $nids = $this->entityTypeManager->getStorage('node')->getQuery()
+      ->accessCheck(FALSE)
+      ->condition('field_document', $file->id())
+      ->execute();
+    foreach ($nids as $vid => $nid) {
+      $this->outbox->withdraw((int) $nid, (int) $vid, $this->correlationId());
+    }
   }
 
   /**

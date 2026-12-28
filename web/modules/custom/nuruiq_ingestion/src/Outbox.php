@@ -32,6 +32,10 @@ final class Outbox {
    *
    * Does nothing if a newer revision is known: callers may have loaded the
    * document before somebody else published it again.
+   *
+   * A withdrawal that the engine has not confirmed stays in the row. Otherwise
+   * the engine would keep the older revisions, and if it refused the new one,
+   * it would even go on treating them as current.
    */
   public function add(int $nid, string $uuid, int $vid, string $correlation_id): void {
     $transaction = $this->database->startTransaction();
@@ -131,6 +135,12 @@ final class Outbox {
         ])
         // The caller may hold an older copy than the one that was sent.
         ->expression('vid', 'CASE WHEN vid < :older THEN :newer ELSE vid END', [':older' => $vid, ':newer' => $vid])
+        // The same again, because databases differ in whether "vid" has its new
+        // value here.
+        ->expression('withdrawn_vid', 'CASE WHEN vid < :older2 THEN :newer2 ELSE vid END', [
+          ':older2' => $vid,
+          ':newer2' => $vid,
+        ])
         ->condition('nid', $nid);
       if ($token !== NULL) {
         $query->condition('token', $token);
@@ -143,6 +153,24 @@ final class Outbox {
       $transaction->rollBack();
       throw $exception;
     }
+  }
+
+  /**
+   * Records that the engine has forgotten the withdrawn revisions.
+   *
+   * What remains is to send the publication that followed.
+   */
+  public function withdrawn(OutboxItem $item): void {
+    $this->database->update(self::TABLE)
+      ->fields([
+        'token' => $this->newToken(),
+        'withdrawn_vid' => NULL,
+        'attempts' => 0,
+        'error_code' => NULL,
+      ])
+      ->condition('nid', $item->nid)
+      ->condition('token', $item->token)
+      ->execute();
   }
 
   /**
@@ -177,8 +205,8 @@ final class Outbox {
    */
   public function due(int $limit): array {
     $query = $this->database->select(self::TABLE, 'o')
-      ->fields('o', ['nid', 'uuid', 'vid', 'token', 'phase', 'attempts', 'correlation_id']);
-    $query->addExpression('CASE WHEN phase = :remove THEN 0 ELSE 1 END', 'turn', [':remove' => Phase::Remove->value]);
+      ->fields('o', ['nid', 'uuid', 'vid', 'token', 'phase', 'attempts', 'correlation_id', 'withdrawn_vid']);
+    $query->addExpression('CASE WHEN withdrawn_vid IS NULL THEN 1 ELSE 0 END', 'turn');
     $rows = $query
       ->condition('phase', [Phase::Remove->value, Phase::Send->value, Phase::Poll->value], 'IN')
       ->condition('next_attempt', $this->time->getCurrentTime(), '<=')
@@ -189,7 +217,7 @@ final class Outbox {
       ->execute();
     $items = [];
     foreach ($rows as $row) {
-      $items[] = new OutboxItem((int) $row->nid, $row->uuid, (int) $row->vid, $row->token, Phase::from($row->phase), (int) $row->attempts, $row->correlation_id);
+      $items[] = new OutboxItem((int) $row->nid, $row->uuid, (int) $row->vid, $row->token, Phase::from($row->phase), (int) $row->attempts, $row->correlation_id, $row->withdrawn_vid === NULL ? NULL : (int) $row->withdrawn_vid);
     }
     return $items;
   }
@@ -205,7 +233,7 @@ final class Outbox {
   public function failed(): array {
     $query = $this->database->select(self::TABLE, 'o')->fields('o', ['nid']);
     $stuck = $query->andConditionGroup()
-      ->condition('phase', Phase::Remove->value)
+      ->isNotNull('withdrawn_vid')
       ->isNotNull('error_code');
     $query->condition($query->orConditionGroup()->condition('phase', Phase::Failed->value)->condition($stuck));
     return array_map(intval(...), $query->execute()->fetchCol());
@@ -251,6 +279,12 @@ final class Outbox {
   private function replaceOlder(int $nid, int $vid, array $fields): bool {
     return (bool) $this->database->update(self::TABLE)
       ->fields($fields)
+      // Only what came before this revision was withdrawn. There is nothing
+      // before the first one.
+      ->expression('withdrawn_vid', 'CASE WHEN withdrawn_vid >= :current THEN :previous ELSE withdrawn_vid END', [
+        ':current' => $vid,
+        ':previous' => $vid > 1 ? $vid - 1 : NULL,
+      ])
       ->condition('nid', $nid)
       ->condition('vid', $vid, '<=')
       ->execute();
