@@ -1,0 +1,19 @@
+uuid: 24122c29-9709-4b25-bbcd-f9ea18747e0a
+langcode: en
+status: true
+dependencies:
+  module:
+    - link
+    - node
+id: node.field_source_url
+field_name: field_source_url
+entity_type: node
+type: link
+settings: {  }
+module: link
+locked: false
+cardinality: 1
+translatable: true
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

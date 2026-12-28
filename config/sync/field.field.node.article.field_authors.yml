@@ -1,0 +1,19 @@
+uuid: 93c080ee-831e-4f54-9c8b-ea79a24f94e7
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_authors
+    - node.type.article
+id: node.article.field_authors
+field_name: field_authors
+entity_type: node
+bundle: article
+label: Authors
+description: 'One person per entry, as credited in the document.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

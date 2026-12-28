@@ -1,0 +1,11 @@
+uuid: 7de01d32-d366-4d5d-abd8-3cd4aa700a8a
+langcode: en
+status: true
+dependencies: {  }
+name: Publication
+type: publication
+description: 'Any other published document, such as a policy brief or bulletin.'
+help: null
+new_revision: true
+preview_mode: 1
+display_submitted: false

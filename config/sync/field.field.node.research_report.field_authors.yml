@@ -1,0 +1,19 @@
+uuid: a577ddb8-64c6-49fd-a0e7-6bd1f09e4d86
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_authors
+    - node.type.research_report
+id: node.research_report.field_authors
+field_name: field_authors
+entity_type: node
+bundle: research_report
+label: Authors
+description: 'One person per entry, as credited in the document.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

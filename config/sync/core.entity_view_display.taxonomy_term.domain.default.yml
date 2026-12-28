@@ -1,0 +1,31 @@
+uuid: 11b4d014-1c7d-4a35-99bc-ad0e046c7177
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.field.taxonomy_term.domain.field_key
+    - taxonomy.vocabulary.domain
+  module:
+    - text
+id: taxonomy_term.domain.default
+targetEntityType: taxonomy_term
+bundle: domain
+mode: default
+content:
+  description:
+    type: text_default
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 0
+    region: content
+  field_key:
+    type: string
+    label: inline
+    settings:
+      link_to_entity: false
+      link_rel: canonical
+    third_party_settings: {  }
+    weight: 1
+    region: content
+hidden: {  }

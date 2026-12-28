@@ -1,0 +1,11 @@
+uuid: 88c1b7eb-64d4-48d4-8679-0fbe6f07c79f
+langcode: en
+status: true
+dependencies: {  }
+name: Organisation
+type: organisation
+description: 'A body that publishes documents or runs projects.'
+help: null
+new_revision: true
+preview_mode: 1
+display_submitted: false

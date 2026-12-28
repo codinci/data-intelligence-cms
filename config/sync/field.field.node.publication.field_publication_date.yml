@@ -1,0 +1,21 @@
+uuid: 70c78ffe-1560-4324-b36c-b25eb661b8be
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_publication_date
+    - node.type.publication
+  module:
+    - datetime
+id: node.publication.field_publication_date
+field_name: field_publication_date
+entity_type: node
+bundle: publication
+label: 'Publication date'
+description: 'When the source was published, not when it was uploaded.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: datetime

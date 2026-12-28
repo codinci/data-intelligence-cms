@@ -1,0 +1,23 @@
+uuid: 8cf64d5c-9e5e-4cd9-b9fb-b8ce8eabe90e
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_source_url
+    - node.type.publication
+  module:
+    - link
+id: node.publication.field_source_url
+field_name: field_source_url
+entity_type: node
+bundle: publication
+label: 'Source URL'
+description: 'Where the original was published.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  title: 0
+  link_type: 16
+field_type: link

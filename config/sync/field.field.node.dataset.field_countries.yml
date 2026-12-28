@@ -1,0 +1,25 @@
+uuid: 5b841e1a-5ff8-4506-92c9-5ebbc1469208
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_countries
+    - node.type.dataset
+    - taxonomy.vocabulary.country
+id: node.dataset.field_countries
+field_name: field_countries
+entity_type: node
+bundle: dataset
+label: Countries
+description: 'Geographical coverage.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      country: country
+    auto_create: false
+field_type: entity_reference

@@ -1,0 +1,7 @@
+view restricted documents:
+  title: 'View restricted documents'
+  description: 'View published documents whose access level is not public.'
+  restrict access: true
+view document processing status:
+  title: 'View document processing status'
+  description: 'See where a document is in the ingestion pipeline.'

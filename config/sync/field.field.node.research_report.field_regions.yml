@@ -1,0 +1,25 @@
+uuid: 7cfed151-cf49-4eff-b9e3-289e7de3e22c
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_regions
+    - node.type.research_report
+    - taxonomy.vocabulary.region
+id: node.research_report.field_regions
+field_name: field_regions
+entity_type: node
+bundle: research_report
+label: Regions
+description: 'Geographical coverage.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      region: region
+    auto_create: false
+field_type: entity_reference

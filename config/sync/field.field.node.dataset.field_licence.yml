@@ -1,0 +1,23 @@
+uuid: f197d4f7-09f1-41e3-a026-02ed624e68b3
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_licence
+    - node.type.dataset
+  module:
+    - options
+id: node.dataset.field_licence
+field_name: field_licence
+entity_type: node
+bundle: dataset
+label: Licence
+description: 'SPDX identifier where one exists.'
+required: true
+translatable: true
+default_value:
+  -
+    value: unknown
+default_value_callback: ''
+settings: {  }
+field_type: list_string

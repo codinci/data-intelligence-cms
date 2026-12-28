@@ -1,0 +1,52 @@
+{
+  "name": "nuruiq/data-intelligence-cms",
+  "description": "NuruIQ content management service: document catalogue, editorial workflow and access control.",
+  "type": "project",
+  "license": "MIT",
+  "repositories": [
+    { "type": "composer", "url": "https://packages.drupal.org/8" }
+  ],
+  "require": {
+    "php": ">=8.5",
+    "composer/installers": "^2.3",
+    "drupal/core-composer-scaffold": "~11.5.1",
+    "drupal/core-recommended": "~11.5.1",
+    "drush/drush": "^15.0"
+  },
+  "require-dev": {
+    "drupal/core-dev": "~11.5.1"
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true,
+  "config": {
+    "allow-plugins": {
+      "composer/installers": true,
+      "drupal/core-composer-scaffold": true,
+      "dealerdirect/phpcodesniffer-composer-installer": true,
+      "phpstan/extension-installer": true,
+      "php-http/discovery": false,
+      "symfony/runtime": true,
+      "tbachert/spi": false
+    },
+    "platform": { "php": "8.5.14" },
+    "sort-packages": true
+  },
+  "extra": {
+    "drupal-scaffold": {
+      "locations": { "web-root": "web/" },
+      "file-mapping": {
+        "[web-root]/sites/development.services.yml": false,
+        "[web-root]/sites/example.settings.local.php": false,
+        "[web-root]/sites/example.sites.php": false,
+        "[web-root]/example.gitignore": false,
+        "[web-root]/INSTALL.txt": false,
+        "[web-root]/README.md": false
+      }
+    },
+    "installer-paths": {
+      "web/core": ["type:drupal-core"],
+      "web/modules/contrib/{$name}": ["type:drupal-module"],
+      "web/themes/contrib/{$name}": ["type:drupal-theme"]
+    }
+  }
+}

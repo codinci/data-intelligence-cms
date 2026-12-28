@@ -1,0 +1,25 @@
+uuid: 70a23bf1-d00d-477e-a3eb-05cd5cd3bd20
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_categories
+    - node.type.research_report
+    - taxonomy.vocabulary.category
+id: node.research_report.field_categories
+field_name: field_categories
+entity_type: node
+bundle: research_report
+label: Categories
+description: ''
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      category: category
+    auto_create: false
+field_type: entity_reference

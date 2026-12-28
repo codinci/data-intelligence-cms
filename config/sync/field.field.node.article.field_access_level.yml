@@ -1,0 +1,23 @@
+uuid: cb56278b-3643-455e-98a5-f040fd801fb4
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_access_level
+    - node.type.article
+  module:
+    - options
+id: node.article.field_access_level
+field_name: field_access_level
+entity_type: node
+bundle: article
+label: 'Access level'
+description: 'Restricted documents are visible only to their author and to editorial staff, even after publication.'
+required: true
+translatable: true
+default_value:
+  -
+    value: restricted
+default_value_callback: ''
+settings: {  }
+field_type: list_string

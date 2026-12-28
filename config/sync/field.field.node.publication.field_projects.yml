@@ -1,0 +1,25 @@
+uuid: 7c17677f-6448-4f94-9c40-11d34ee87e7b
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_projects
+    - node.type.project
+    - node.type.publication
+id: node.publication.field_projects
+field_name: field_projects
+entity_type: node
+bundle: publication
+label: Projects
+description: 'Projects that produced this document.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:node'
+  handler_settings:
+    target_bundles:
+      project: project
+    auto_create: false
+field_type: entity_reference

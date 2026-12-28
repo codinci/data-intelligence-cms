@@ -1,0 +1,23 @@
+uuid: 00c29bcf-cb5c-4930-8dbe-126db5eee137
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_source_url
+    - node.type.research_report
+  module:
+    - link
+id: node.research_report.field_source_url
+field_name: field_source_url
+entity_type: node
+bundle: research_report
+label: 'Source URL'
+description: 'Where the original was published.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  title: 0
+  link_type: 16
+field_type: link

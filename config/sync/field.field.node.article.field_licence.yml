@@ -1,0 +1,23 @@
+uuid: 6c0fede2-6866-4a3d-adc6-ff3418c0ddb4
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_licence
+    - node.type.article
+  module:
+    - options
+id: node.article.field_licence
+field_name: field_licence
+entity_type: node
+bundle: article
+label: Licence
+description: 'SPDX identifier where one exists.'
+required: true
+translatable: true
+default_value:
+  -
+    value: unknown
+default_value_callback: ''
+settings: {  }
+field_type: list_string

@@ -1,0 +1,19 @@
+uuid: 9ddaec92-42f0-4c49-9481-62e6f5ace04c
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_summary
+    - node.type.organisation
+id: node.organisation.field_summary
+field_name: field_summary
+entity_type: node
+bundle: organisation
+label: Summary
+description: 'Plain text shown in catalogues.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string_long

@@ -1,0 +1,8 @@
+parameters:
+  level: 6
+  paths:
+    - web/modules/custom
+  ignoreErrors:
+    # Drupal's array structures (hooks, render arrays) are documented in core.
+    - identifier: missingType.iterableValue
+    - identifier: missingType.generics

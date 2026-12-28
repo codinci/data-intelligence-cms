@@ -1,0 +1,5 @@
+services:
+  _defaults:
+    autowire: true
+  Drupal\nuruiq_core\Processing\ProcessingStatusRepository: ~
+  Drupal\nuruiq_core\ReferenceData\ReferenceDataSeeder: ~

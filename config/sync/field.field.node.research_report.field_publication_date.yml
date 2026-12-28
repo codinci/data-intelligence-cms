@@ -1,0 +1,21 @@
+uuid: 4eab477b-5306-4c10-8258-a8fdbdd0f6a5
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_publication_date
+    - node.type.research_report
+  module:
+    - datetime
+id: node.research_report.field_publication_date
+field_name: field_publication_date
+entity_type: node
+bundle: research_report
+label: 'Publication date'
+description: 'When the source was published, not when it was uploaded.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: datetime

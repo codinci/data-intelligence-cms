@@ -1,0 +1,13 @@
+uuid: 824f1be9-abb8-4ceb-ba4e-04f9eb7404b6
+langcode: en
+status: true
+dependencies:
+  module:
+    - node
+_core:
+  default_config_hash: xDfeiFFeEk7pSx4hiO6AeSyWaaVTX9_FgiQZ1x-jiVc
+id: node_promote_action
+label: 'Promote content'
+type: node
+plugin: node_promote_action
+configuration: {  }

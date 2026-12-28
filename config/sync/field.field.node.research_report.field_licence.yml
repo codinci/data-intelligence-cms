@@ -1,0 +1,23 @@
+uuid: 1c1740db-21d9-4991-b296-a19f6e627c9b
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_licence
+    - node.type.research_report
+  module:
+    - options
+id: node.research_report.field_licence
+field_name: field_licence
+entity_type: node
+bundle: research_report
+label: Licence
+description: 'SPDX identifier where one exists.'
+required: true
+translatable: true
+default_value:
+  -
+    value: unknown
+default_value_callback: ''
+settings: {  }
+field_type: list_string

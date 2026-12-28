@@ -1,0 +1,25 @@
+uuid: fa873ab4-1e0f-408d-8f8f-0085e70ee402
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_projects
+    - node.type.project
+    - node.type.research_report
+id: node.research_report.field_projects
+field_name: field_projects
+entity_type: node
+bundle: research_report
+label: Projects
+description: 'Projects that produced this document.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:node'
+  handler_settings:
+    target_bundles:
+      project: project
+    auto_create: false
+field_type: entity_reference

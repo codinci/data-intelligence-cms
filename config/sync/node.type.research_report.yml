@@ -1,0 +1,11 @@
+uuid: c487e458-688a-4daf-81b7-79d7bfdc4c13
+langcode: en
+status: true
+dependencies: {  }
+name: 'Research Report'
+type: research_report
+description: 'A report presenting original research or assessment.'
+help: null
+new_revision: true
+preview_mode: 1
+display_submitted: false

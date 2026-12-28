@@ -1,0 +1,23 @@
+uuid: 1c634b4d-c34b-465c-86bb-c9fa4e0a3444
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_document_language
+    - node.type.dataset
+  module:
+    - options
+id: node.dataset.field_document_language
+field_name: field_document_language
+entity_type: node
+bundle: dataset
+label: 'Document language'
+description: 'Language the document is written in (BCP 47 code).'
+required: true
+translatable: true
+default_value:
+  -
+    value: en
+default_value_callback: ''
+settings: {  }
+field_type: list_string

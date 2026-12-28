@@ -1,0 +1,9 @@
+uuid: c6cc1548-aae5-4c10-ae28-0f229008863c
+langcode: en
+status: true
+dependencies: {  }
+name: 'Research topic'
+vid: research_topic
+description: 'Free topics maintained by editors.'
+weight: 0
+new_revision: true

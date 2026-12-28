@@ -1,0 +1,9 @@
+uuid: 0582a47d-19ce-4a29-a0e7-7905f5db9919
+langcode: en
+status: true
+dependencies: {  }
+name: Category
+vid: category
+description: 'Theme within a domain.'
+weight: 0
+new_revision: true

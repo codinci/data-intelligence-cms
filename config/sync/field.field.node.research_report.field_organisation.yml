@@ -1,0 +1,25 @@
+uuid: 7831b27d-bd52-4e1a-8a15-2876c9f1100a
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_organisation
+    - node.type.organisation
+    - node.type.research_report
+id: node.research_report.field_organisation
+field_name: field_organisation
+entity_type: node
+bundle: research_report
+label: 'Publishing organisation'
+description: ''
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:node'
+  handler_settings:
+    target_bundles:
+      organisation: organisation
+    auto_create: false
+field_type: entity_reference

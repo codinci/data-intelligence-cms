@@ -1,0 +1,23 @@
+uuid: 1892ee57-1a2a-44b9-9c4d-da56c1cbd32d
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_source_url
+    - node.type.dataset
+  module:
+    - link
+id: node.dataset.field_source_url
+field_name: field_source_url
+entity_type: node
+bundle: dataset
+label: 'Source URL'
+description: 'Where the original was published.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  title: 0
+  link_type: 16
+field_type: link

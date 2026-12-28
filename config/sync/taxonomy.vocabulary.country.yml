@@ -1,0 +1,9 @@
+uuid: e0ac70f2-d04f-4e1b-b593-710f636a923c
+langcode: en
+status: true
+dependencies: {  }
+name: Country
+vid: country
+description: 'ISO 3166-1 countries and territories.'
+weight: 0
+new_revision: true

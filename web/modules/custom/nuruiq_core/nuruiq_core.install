@@ -1,0 +1,31 @@
+<?php
+
+/**
+ * @file
+ * Install hooks for NuruIQ Core.
+ */
+
+/**
+ * Implements hook_schema().
+ */
+function nuruiq_core_schema(): array {
+  return [
+    'nuruiq_processing_status' => [
+      'description' => 'Latest known ingestion status per document. The engine owns the job history.',
+      'fields' => [
+        'nid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+        'vid' => [
+          'description' => 'Revision the status refers to.',
+          'type' => 'int',
+          'unsigned' => TRUE,
+          'not null' => TRUE,
+        ],
+        'status' => ['type' => 'varchar_ascii', 'length' => 32, 'not null' => TRUE],
+        'changed' => ['type' => 'int', 'size' => 'big', 'not null' => TRUE],
+      ],
+      'primary key' => ['nid'],
+      // Serves the operations question "what failed recently?".
+      'indexes' => ['status_changed' => ['status', 'changed']],
+    ],
+  ];
+}

@@ -1,0 +1,31 @@
+uuid: ada1b5be-2a99-4406-a45a-4d4cb1b1c671
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.field.taxonomy_term.country.field_key
+    - taxonomy.vocabulary.country
+  module:
+    - text
+id: taxonomy_term.country.default
+targetEntityType: taxonomy_term
+bundle: country
+mode: default
+content:
+  description:
+    type: text_default
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 0
+    region: content
+  field_key:
+    type: string
+    label: inline
+    settings:
+      link_to_entity: false
+      link_rel: canonical
+    third_party_settings: {  }
+    weight: 1
+    region: content
+hidden: {  }

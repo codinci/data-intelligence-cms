@@ -1,0 +1,25 @@
+uuid: 648e2d18-73ce-48d4-8ea0-bd16f9a6f795
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_categories
+    - node.type.article
+    - taxonomy.vocabulary.category
+id: node.article.field_categories
+field_name: field_categories
+entity_type: node
+bundle: article
+label: Categories
+description: ''
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      category: category
+    auto_create: false
+field_type: entity_reference

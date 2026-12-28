@@ -1,0 +1,9 @@
+uuid: 9ac44a23-562e-4613-b431-c87a2872e914
+langcode: en
+status: true
+dependencies: {  }
+name: Indicator
+vid: indicator
+description: 'Catalogue labels for indicators defined by engine domain packs.'
+weight: 0
+new_revision: true

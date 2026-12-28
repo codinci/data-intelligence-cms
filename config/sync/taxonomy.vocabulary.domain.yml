@@ -1,0 +1,9 @@
+uuid: ac933b1a-433c-408d-a09d-56df1e999ce4
+langcode: en
+status: true
+dependencies: {  }
+name: Domain
+vid: domain
+description: 'Subject domain, matching an engine domain pack.'
+weight: 0
+new_revision: true

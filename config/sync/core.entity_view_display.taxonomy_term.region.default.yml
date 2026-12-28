@@ -1,0 +1,31 @@
+uuid: fda6f6f4-db5e-432a-9e27-a015a2a87379
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.field.taxonomy_term.region.field_key
+    - taxonomy.vocabulary.region
+  module:
+    - text
+id: taxonomy_term.region.default
+targetEntityType: taxonomy_term
+bundle: region
+mode: default
+content:
+  description:
+    type: text_default
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 0
+    region: content
+  field_key:
+    type: string
+    label: inline
+    settings:
+      link_to_entity: false
+      link_rel: canonical
+    third_party_settings: {  }
+    weight: 1
+    region: content
+hidden: {  }

@@ -1,0 +1,19 @@
+uuid: 6201b4ef-6630-4ad5-8387-f7a4b5e48c41
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_authors
+    - node.type.dataset
+id: node.dataset.field_authors
+field_name: field_authors
+entity_type: node
+bundle: dataset
+label: Authors
+description: 'One person per entry, as credited in the document.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

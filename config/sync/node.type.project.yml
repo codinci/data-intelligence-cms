@@ -1,0 +1,11 @@
+uuid: 4e58ede0-98f2-481c-a654-fa474d68f511
+langcode: en
+status: true
+dependencies: {  }
+name: Project
+type: project
+description: 'A research or monitoring project that produces documents.'
+help: null
+new_revision: true
+preview_mode: 1
+display_submitted: false

@@ -1,0 +1,25 @@
+uuid: addbc9b1-a30b-4610-9bee-7e8441cc22c1
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_research_topics
+    - node.type.publication
+    - taxonomy.vocabulary.research_topic
+id: node.publication.field_research_topics
+field_name: field_research_topics
+entity_type: node
+bundle: publication
+label: 'Research topics'
+description: ''
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      research_topic: research_topic
+    auto_create: false
+field_type: entity_reference

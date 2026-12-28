@@ -1,0 +1,47 @@
+uuid: 703a2fe4-c89c-4dd9-8dfa-94c184549bc3
+langcode: en
+status: true
+dependencies:
+  config:
+    - filter.format.basic_html
+    - node.type.article
+    - node.type.dataset
+    - node.type.organisation
+    - node.type.project
+    - node.type.publication
+    - node.type.research_report
+    - workflows.workflow.editorial
+  module:
+    - content_moderation
+    - filter
+    - navigation
+    - node
+    - nuruiq_core
+    - system
+id: researcher
+label: Researcher
+weight: 2
+is_admin: false
+permissions:
+  - 'access content'
+  - 'access content overview'
+  - 'access navigation'
+  - 'create article content'
+  - 'create dataset content'
+  - 'create organisation content'
+  - 'create project content'
+  - 'create publication content'
+  - 'create research_report content'
+  - 'edit own article content'
+  - 'edit own dataset content'
+  - 'edit own organisation content'
+  - 'edit own project content'
+  - 'edit own publication content'
+  - 'edit own research_report content'
+  - 'use editorial transition create_new_draft'
+  - 'use editorial transition submit_for_review'
+  - 'use text format basic_html'
+  - 'view document processing status'
+  - 'view latest version'
+  - 'view own unpublished content'
+  - 'view the administration theme'

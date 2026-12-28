@@ -1,0 +1,10 @@
+name: 'NuruIQ Core'
+type: module
+description: 'Document access levels, processing status read model, reference data and health check.'
+package: NuruIQ
+core_version_requirement: ^11.5 || ^12
+dependencies:
+  - drupal:content_moderation
+  - drupal:file
+  - drupal:node
+  - drupal:taxonomy

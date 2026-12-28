@@ -1,0 +1,11 @@
+uuid: 078901f1-25f1-42b0-9601-a203ae06c316
+langcode: en
+status: true
+dependencies: {  }
+name: Article
+type: article
+description: 'A news, journal or explanatory article.'
+help: null
+new_revision: true
+preview_mode: 1
+display_submitted: false

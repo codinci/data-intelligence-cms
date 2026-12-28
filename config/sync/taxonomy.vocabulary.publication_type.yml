@@ -1,0 +1,9 @@
+uuid: a38c3496-9612-44dc-a725-e67a4b7d1ebb
+langcode: en
+status: true
+dependencies: {  }
+name: 'Publication type'
+vid: publication_type
+description: 'Form of a publication.'
+weight: 0
+new_revision: true

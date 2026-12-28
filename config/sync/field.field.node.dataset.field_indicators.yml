@@ -1,0 +1,25 @@
+uuid: ba1b9049-885c-4b8c-9bb0-f89cc606b558
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_indicators
+    - node.type.dataset
+    - taxonomy.vocabulary.indicator
+id: node.dataset.field_indicators
+field_name: field_indicators
+entity_type: node
+bundle: dataset
+label: Indicators
+description: 'Indicators the document is known to cover.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      indicator: indicator
+    auto_create: false
+field_type: entity_reference

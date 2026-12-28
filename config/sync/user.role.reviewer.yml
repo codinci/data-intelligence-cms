@@ -1,0 +1,31 @@
+uuid: 45a9cf2a-0b92-4bce-a7bc-d8d21898d89f
+langcode: en
+status: true
+dependencies:
+  config:
+    - filter.format.basic_html
+    - workflows.workflow.editorial
+  module:
+    - content_moderation
+    - filter
+    - navigation
+    - node
+    - nuruiq_core
+    - system
+id: reviewer
+label: Reviewer
+weight: 3
+is_admin: false
+permissions:
+  - 'access content'
+  - 'access content overview'
+  - 'access navigation'
+  - 'use editorial transition approve'
+  - 'use editorial transition request_changes'
+  - 'use text format basic_html'
+  - 'view all revisions'
+  - 'view any unpublished content'
+  - 'view document processing status'
+  - 'view latest version'
+  - 'view restricted documents'
+  - 'view the administration theme'

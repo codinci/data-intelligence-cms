@@ -1,0 +1,42 @@
+uuid: d0fe1c7c-018b-4e7a-a4e5-b6cd64a0bac8
+langcode: en
+status: true
+dependencies:
+  module:
+    - node
+    - options
+id: node.field_licence
+field_name: field_licence
+entity_type: node
+type: list_string
+settings:
+  allowed_values:
+    -
+      value: CC0-1.0
+      label: 'CC0 1.0'
+    -
+      value: CC-BY-4.0
+      label: 'CC BY 4.0'
+    -
+      value: CC-BY-SA-4.0
+      label: 'CC BY-SA 4.0'
+    -
+      value: CC-BY-NC-4.0
+      label: 'CC BY-NC 4.0'
+    -
+      value: ODbL-1.0
+      label: 'ODbL 1.0'
+    -
+      value: all-rights-reserved
+      label: 'All rights reserved'
+    -
+      value: unknown
+      label: Unknown
+  allowed_values_function: ''
+module: options
+locked: false
+cardinality: 1
+translatable: true
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

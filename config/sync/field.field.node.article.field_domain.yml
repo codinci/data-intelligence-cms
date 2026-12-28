@@ -1,0 +1,25 @@
+uuid: 6e1b43f3-b792-4890-bc44-6e2a7d94d29a
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_domain
+    - node.type.article
+    - taxonomy.vocabulary.domain
+id: node.article.field_domain
+field_name: field_domain
+entity_type: node
+bundle: article
+label: Domain
+description: 'Leave empty to let the pipeline classify the document.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      domain: domain
+    auto_create: false
+field_type: entity_reference

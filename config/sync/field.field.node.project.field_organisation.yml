@@ -1,0 +1,25 @@
+uuid: e4107cd7-6e69-47a1-9382-a88edf151d04
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_organisation
+    - node.type.organisation
+    - node.type.project
+id: node.project.field_organisation
+field_name: field_organisation
+entity_type: node
+bundle: project
+label: 'Publishing organisation'
+description: ''
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:node'
+  handler_settings:
+    target_bundles:
+      organisation: organisation
+    auto_create: false
+field_type: entity_reference

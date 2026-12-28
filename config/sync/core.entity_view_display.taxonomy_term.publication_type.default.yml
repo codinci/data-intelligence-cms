@@ -1,0 +1,31 @@
+uuid: 2cf925ab-3008-4354-8b30-a90031026ae4
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.field.taxonomy_term.publication_type.field_key
+    - taxonomy.vocabulary.publication_type
+  module:
+    - text
+id: taxonomy_term.publication_type.default
+targetEntityType: taxonomy_term
+bundle: publication_type
+mode: default
+content:
+  description:
+    type: text_default
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 0
+    region: content
+  field_key:
+    type: string
+    label: inline
+    settings:
+      link_to_entity: false
+      link_rel: canonical
+    third_party_settings: {  }
+    weight: 1
+    region: content
+hidden: {  }

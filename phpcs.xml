@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ruleset name="nuruiq-cms">
+  <file>web/modules/custom</file>
+  <arg name="extensions" value="php,module,install,inc,yml"/>
+  <rule ref="Drupal"/>
+  <rule ref="DrupalPractice"/>
+</ruleset>

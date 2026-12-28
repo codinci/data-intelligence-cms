@@ -1,0 +1,25 @@
+uuid: 1a837316-9a37-4b40-9142-2a3f1d248443
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_regions
+    - node.type.project
+    - taxonomy.vocabulary.region
+id: node.project.field_regions
+field_name: field_regions
+entity_type: node
+bundle: project
+label: Regions
+description: 'Geographical coverage.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      region: region
+    auto_create: false
+field_type: entity_reference

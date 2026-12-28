@@ -1,0 +1,9 @@
+uuid: f7bc50af-09f2-4203-923f-595af29a81f1
+langcode: en
+status: true
+dependencies: {  }
+name: Region
+vid: region
+description: 'Supranational or subnational regions.'
+weight: 0
+new_revision: true

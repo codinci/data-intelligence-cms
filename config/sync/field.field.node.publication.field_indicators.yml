@@ -1,0 +1,25 @@
+uuid: 3e47e099-e770-486e-81ec-a2f6ffa83955
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_indicators
+    - node.type.publication
+    - taxonomy.vocabulary.indicator
+id: node.publication.field_indicators
+field_name: field_indicators
+entity_type: node
+bundle: publication
+label: Indicators
+description: 'Indicators the document is known to cover.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      indicator: indicator
+    auto_create: false
+field_type: entity_reference

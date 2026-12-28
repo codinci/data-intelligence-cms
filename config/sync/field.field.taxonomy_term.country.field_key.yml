@@ -1,0 +1,19 @@
+uuid: d448aa49-a445-4ba6-a7bb-736475f42abc
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.taxonomy_term.field_key
+    - taxonomy.vocabulary.country
+id: taxonomy_term.country.field_key
+field_name: field_key
+entity_type: taxonomy_term
+bundle: country
+label: Key
+description: 'Stable identifier shared with other services. Do not change it after use.'
+required: true
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

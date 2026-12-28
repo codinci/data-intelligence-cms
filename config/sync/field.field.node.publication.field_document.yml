@@ -1,0 +1,27 @@
+uuid: 14c5c8af-a841-40b8-b183-b6438348005d
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_document
+    - node.type.publication
+  module:
+    - file
+id: node.publication.field_document
+field_name: field_document
+entity_type: node
+bundle: publication
+label: 'Document file'
+description: 'PDF, DOCX or CSV. Stored privately and served only to people who may view this page.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:file'
+  handler_settings: {  }
+  file_directory: 'documents/[date:custom:Y]-[date:custom:m]'
+  file_extensions: 'pdf docx csv'
+  max_filesize: '50 MB'
+  description_field: false
+field_type: file

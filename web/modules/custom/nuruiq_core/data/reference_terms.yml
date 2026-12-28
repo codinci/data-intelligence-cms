@@ -1,0 +1,36 @@
+# Reference terms, keyed by a stable machine key that other services may use.
+# These are labels for cataloguing. Units, schemas and extraction rules belong
+# to the engine's domain packs. Countries come from Drupal's ISO 3166-1 list.
+domain:
+  environment: { name: Environment }
+region:
+  africa: { name: Africa }
+  americas: { name: Americas }
+  antarctica: { name: Antarctica }
+  asia: { name: Asia }
+  europe: { name: Europe }
+  oceania: { name: Oceania }
+category:
+  environment.climate: { name: Climate, domain: environment }
+  environment.land: { name: Land and forests, domain: environment }
+  environment.water: { name: Water, domain: environment }
+  environment.air: { name: Air, domain: environment }
+  environment.energy: { name: Energy, domain: environment }
+  environment.waste: { name: Waste, domain: environment }
+  environment.nature: { name: Nature, domain: environment }
+indicator:
+  environment.forest_cover: { name: Forest cover, domain: environment }
+  environment.carbon_emissions: { name: Carbon emissions, domain: environment }
+  environment.renewable_energy_generation: { name: Renewable energy generation, domain: environment }
+  environment.waste_generation: { name: Waste generation, domain: environment }
+  environment.water_quality: { name: Water quality, domain: environment }
+  environment.air_pollution: { name: Air pollution, domain: environment }
+  environment.rainfall: { name: Rainfall, domain: environment }
+  environment.biodiversity: { name: Biodiversity, domain: environment }
+publication_type:
+  journal_article: { name: Journal article }
+  working_paper: { name: Working paper }
+  policy_brief: { name: Policy brief }
+  statistical_bulletin: { name: Statistical bulletin }
+  book: { name: Book }
+  thesis: { name: Thesis }

@@ -1,0 +1,60 @@
+uuid: e436218c-9a92-42dc-9e8c-2d236a218ce0
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.field.node.organisation.field_countries
+    - field.field.node.organisation.field_regions
+    - field.field.node.organisation.field_summary
+    - field.field.node.organisation.field_website
+    - node.type.organisation
+  module:
+    - link
+    - user
+id: node.organisation.default
+targetEntityType: node
+bundle: organisation
+mode: default
+content:
+  field_countries:
+    type: entity_reference_label
+    label: inline
+    settings:
+      link: true
+    third_party_settings: {  }
+    weight: 18
+    region: content
+  field_regions:
+    type: entity_reference_label
+    label: inline
+    settings:
+      link: true
+    third_party_settings: {  }
+    weight: 19
+    region: content
+  field_summary:
+    type: basic_string
+    label: hidden
+    settings: {  }
+    third_party_settings: {  }
+    weight: 1
+    region: content
+  field_website:
+    type: link
+    label: inline
+    settings:
+      trim_length: 80
+      url_only: false
+      url_plain: false
+      rel: ''
+      target: ''
+    third_party_settings: {  }
+    weight: 12
+    region: content
+  links:
+    settings: {  }
+    third_party_settings: {  }
+    weight: 100
+    region: content
+hidden:
+  processing_status: true
