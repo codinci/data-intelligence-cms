@@ -17,5 +17,7 @@ enum ProcessingStatus: string {
   case NeedsReview = 'needs_review';
   case Completed = 'completed';
   case Failed = 'failed';
+  // No longer published, but the engine has not confirmed the removal.
+  case Removing = 'removing';
 
 }

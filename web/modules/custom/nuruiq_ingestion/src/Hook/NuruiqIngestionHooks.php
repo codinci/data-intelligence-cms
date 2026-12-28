@@ -11,7 +11,9 @@ use Drupal\nuruiq_ingestion\Outbox;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
- * Notices publications. Only writes to the outbox: no HTTP during a request.
+ * Notices publications and removals.
+ *
+ * Only writes to the outbox: no HTTP during a request.
  */
 final class NuruiqIngestionHooks {
 
@@ -31,10 +33,10 @@ final class NuruiqIngestionHooks {
       return;
     }
     if (DocumentPayload::isSendable($node)) {
-      $this->outbox->add((int) $node->id(), (int) $node->getRevisionId(), $this->correlationId());
+      $this->outbox->add((int) $node->id(), (string) $node->uuid(), (int) $node->getRevisionId(), $this->correlationId());
     }
     else {
-      $this->outbox->remove((int) $node->id());
+      $this->outbox->withdraw((int) $node->id(), (int) $node->getRevisionId(), $this->correlationId());
     }
   }
 
@@ -43,7 +45,7 @@ final class NuruiqIngestionHooks {
    */
   #[Hook('node_delete')]
   public function nodeDeleted(NodeInterface $node): void {
-    $this->outbox->remove((int) $node->id());
+    $this->outbox->withdraw((int) $node->id(), (int) $node->getRevisionId(), $this->correlationId(), deleted: TRUE);
   }
 
   /**

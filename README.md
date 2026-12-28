@@ -40,7 +40,7 @@ docker compose exec cms dr user:login                # one-time sign-in link
 docker compose exec cms dr config:export --yes       # after a change in the UI
 docker compose exec cms dr config:status             # differences from config/sync
 docker compose exec cms dr cache:rebuild             # after changing hooks or services
-docker compose exec cms dr nuruiq:ingest:retry       # send failed documents again
+docker compose exec cms dr nuruiq:ingest:retry       # try failed documents and removals again
 docker compose build cms-init                        # before running tests
 ```
 

@@ -61,6 +61,13 @@ final class EngineClient {
   }
 
   /**
+   * Withdraws a document: this revision and everything before it.
+   */
+  public function remove(string $uuid, int $vid, string $correlation_id): EngineResponse {
+    return $this->request('DELETE', "/v1/documents/$uuid/revisions/$vid", $correlation_id, Utils::streamFor(''));
+  }
+
+  /**
    * Asks for the state of a document.
    */
   public function status(string $uuid, string $correlation_id): EngineResponse {

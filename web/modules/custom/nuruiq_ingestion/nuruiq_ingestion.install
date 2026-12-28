@@ -14,8 +14,14 @@ function nuruiq_ingestion_schema(): array {
       'description' => 'What still has to be said to, or asked of, the engine. One row per document.',
       'fields' => [
         'nid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+        'uuid' => [
+          'description' => 'How the engine knows the document. Kept here because the node may be gone.',
+          'type' => 'varchar_ascii',
+          'length' => 128,
+          'not null' => TRUE,
+        ],
         'vid' => [
-          'description' => 'The published revision. A newer one replaces the row.',
+          'description' => 'The revision to send, or up to which to remove. A newer one replaces it.',
           'type' => 'int',
           'unsigned' => TRUE,
           'not null' => TRUE,
@@ -27,7 +33,7 @@ function nuruiq_ingestion_schema(): array {
           'not null' => TRUE,
         ],
         'phase' => [
-          'description' => 'send, poll, done or failed.',
+          'description' => 'send, poll, done, failed or remove.',
           'type' => 'varchar_ascii',
           'length' => 16,
           'not null' => TRUE,
@@ -41,4 +47,16 @@ function nuruiq_ingestion_schema(): array {
       'indexes' => ['due' => ['phase', 'next_attempt']],
     ],
   ];
+}
+
+/**
+ * Remembers the UUID of each document, which its removal needs.
+ */
+function nuruiq_ingestion_update_11001(): void {
+  $schema = \Drupal::database()->schema();
+  $field = ['type' => 'varchar_ascii', 'length' => 128, 'not null' => TRUE];
+  $schema->addField('nuruiq_outbox', 'uuid', $field + ['initial' => '']);
+  \Drupal::database()->query('UPDATE {nuruiq_outbox} SET uuid = (SELECT n.uuid FROM {node} n WHERE n.nid = {nuruiq_outbox}.nid) WHERE nid IN (SELECT n.nid FROM {node} n)');
+  // A deleted document left no row, so nothing remains without a UUID.
+  \Drupal::database()->delete('nuruiq_outbox')->condition('uuid', '')->execute();
 }

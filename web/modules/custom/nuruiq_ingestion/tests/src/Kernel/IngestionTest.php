@@ -14,6 +14,7 @@ use Drupal\nuruiq_core\Processing\ProcessingStatusRepository;
 use Drupal\nuruiq_ingestion\Command\RetryCommand;
 use Drupal\nuruiq_ingestion\Dispatcher;
 use Drupal\nuruiq_ingestion\Outbox;
+use Drupal\nuruiq_ingestion\Phase;
 use Drupal\nuruiq_ingestion\RequestSigner;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\Tests\nuruiq_core\Kernel\ExportedConfigTestBase;
@@ -216,11 +217,147 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->createReport('published');
     $this->assertSame(0, $this->dispatch());
 
-    $archived = $this->createDocument();
-    $archived->set('moderation_state', 'archived')->save();
-    $this->assertStatus('not_submitted', $archived);
-    $this->createDocument()->delete();
+    $this->assertSame([], $this->sent);
+  }
+
+  /**
+   * The engine is told when a document is archived, and only then forgotten.
+   */
+  public function testArchivedDocumentIsRemoved(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $node->set('moderation_state', 'archived')->save();
+    $this->assertStatus('removing', $node);
+
+    $this->engine->append(new Response(204));
+    $this->assertSame(1, $this->dispatch());
+    $request = $this->request(1);
+    $path = '/v1/documents/' . $node->uuid() . '/revisions/' . $node->getRevisionId();
+    $this->assertSame("DELETE http://engine.test:8000$path", $request->getMethod() . ' ' . $request->getUri());
+    $this->assertSame(RequestSigner::signature(
+      self::SECRET, 'DELETE', $path, 'k1',
+      $request->getHeaderLine('X-Nuruiq-Timestamp'),
+      $request->getHeaderLine('X-Nuruiq-Nonce'),
+      hash('sha256', ''),
+    ), $request->getHeaderLine('X-Nuruiq-Signature'));
+    $this->assertStatus('not_submitted', $node);
+
+    // Later edits of a hidden document are of no interest.
+    $node->set('moderation_state', 'draft')->save();
+    $this->assertSame(0, $this->dispatch(86400));
+    $this->assertStatus('not_submitted', $node);
+  }
+
+  /**
+   * A deleted document is removed too, although the node is gone.
+   */
+  public function testDeletedDocumentIsRemoved(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'processing', 202);
+    $this->dispatch();
+    $node->delete();
+    $this->assertStatus('not_submitted', $node);
+    $this->engine->append(new Response(204));
+    $this->assertSame(1, $this->dispatch());
+    $this->assertStringEndsWith('/v1/documents/' . $node->uuid() . '/revisions/' . $node->getRevisionId(), (string) $this->request(1)->getUri());
+    $this->assertSame(0, $this->dispatch(86400));
+  }
+
+  /**
+   * Taking the file away withdraws it as well.
+   */
+  public function testDocumentWithoutFileIsRemoved(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $this->publishChanges($node->set('field_document', NULL));
+    $this->engine->append(new Response(204));
+    $this->dispatch();
+    $this->assertSame(['POST', 'DELETE'], $this->sentMethods());
+  }
+
+  /**
+   * A removal is tried for as long as it takes, whatever the answer is.
+   */
+  public function testRemovalIsNeverGivenUp(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $node->set('moderation_state', 'archived')->save();
+    foreach ([0, 500, 401, 404, 405, 200, 503, 0, 500, 500, 401, 500] as $code) {
+      $this->engine->append($code ? new Response($code) : new ConnectException('no route', new Request('DELETE', '/')));
+      $this->assertSame(1, $this->dispatch(3600));
+      $this->assertStatus('removing', $node);
+    }
     $this->assertSame(0, $this->dispatch());
+
+    // A person can ask for the next attempt at once.
+    $this->container->get('class_resolver')->getInstanceFromDefinition(RetryCommand::class)(new NullOutput());
+    $this->assertStatus('removing', $node);
+    $this->engine->append(new Response(204));
+    $this->assertSame(1, $this->dispatch());
+    $this->assertStatus('not_submitted', $node);
+  }
+
+  /**
+   * Publishing again replaces a removal, even one that is under way.
+   */
+  public function testPublicationDuringRemoval(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $node->set('moderation_state', 'archived')->save();
+    $this->engine->append(function () use ($node): Response {
+      $this->publishChanges($node);
+      return new Response(204);
+    });
+    $this->dispatch();
+    $this->assertStatus('queued', $node);
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $this->assertSame(['POST', 'DELETE', 'POST'], $this->sentMethods());
+    $this->assertStatus('completed', $node);
+  }
+
+  /**
+   * Removals do not wait behind other documents.
+   */
+  public function testRemovalsComeFirst(): void {
+    $removed = $this->createDocument();
+    $this->answer($removed, 'completed');
+    $this->dispatch();
+    $waiting = $this->createDocument();
+    $this->now += 60;
+    $removed->set('moderation_state', 'archived')->save();
+    $due = $this->container->get(Outbox::class)->due(9);
+    $this->assertSame([(int) $removed->id(), (int) $waiting->id()], array_column($due, 'nid'));
+  }
+
+  /**
+   * Somebody who holds an old copy still removes everything that was sent.
+   */
+  public function testRemovalCoversTheNewestRevision(): void {
+    $node = $this->createDocument();
+    $outbox = $this->container->get(Outbox::class);
+    $outbox->withdraw((int) $node->id(), 1, 'late-request', deleted: TRUE);
+    $this->assertSame((int) $node->getRevisionId(), $outbox->due(1)[0]->vid);
+    // The document is online, so the worker repairs this.
+    $this->dispatch();
+    $this->assertSame([], $this->sent);
+    $this->assertStatus('queued', $node);
+  }
+
+  /**
+   * The update adds the UUID of every known document.
+   */
+  public function testUpdateFromFirstVersion(): void {
+    $node = $this->createDocument();
+    $database = $this->container->get('database');
+    $database->schema()->dropField('nuruiq_outbox', 'uuid');
+    $this->container->get('module_handler')->loadInclude('nuruiq_ingestion', 'install');
+    nuruiq_ingestion_update_11001();
+    $this->assertSame($node->uuid(), $this->container->get(Outbox::class)->due(1)[0]->uuid);
   }
 
   /**
@@ -309,6 +446,7 @@ final class IngestionTest extends ExportedConfigTestBase {
     yield 'unknown refusal' => [418, [], 'http_418'];
     yield 'not what was agreed' => [200, ['status' => 'splendid'], 'invalid_response'];
     yield 'not a state of the engine' => [200, ['status' => 'not_submitted'], 'invalid_response'];
+    yield 'another state of the CMS' => [200, ['status' => 'removing'], 'invalid_response'];
     yield 'about another document' => [200, ['document_uuid' => 'other'], 'invalid_response'];
     yield 'newer known' => [200, ['revision_id' => 99999], 'revision_outdated'];
   }
@@ -413,14 +551,14 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->publishChanges($node->set('field_access_level', 'restricted'));
     $outbox = $this->container->get(Outbox::class);
 
-    $outbox->add($nid, $old, 'late-request');
+    $outbox->add($nid, (string) $node->uuid(), $old, 'late-request');
     $this->assertSame((int) $node->getRevisionId(), $outbox->due(1)[0]->vid);
     // A retry repeats what is in the outbox, whatever that is by now.
     $this->assertTrue($outbox->retry($nid));
     $this->assertSame((int) $node->getRevisionId(), $outbox->due(1)[0]->vid);
     // An outdated removal does not remove it either.
-    $outbox->remove($nid, $token);
-    $this->assertCount(1, $outbox->due(1));
+    $outbox->withdraw($nid, $old, 'late-request', token: $token);
+    $this->assertSame(Phase::Send, $outbox->due(1)[0]->phase);
   }
 
   /**
@@ -439,9 +577,12 @@ final class IngestionTest extends ExportedConfigTestBase {
 
     $row = $database->query('SELECT * FROM {nuruiq_outbox}')->fetchAssoc();
     $node->set('moderation_state', 'archived')->save();
-    $database->insert('nuruiq_outbox')->fields(['phase' => 'send'] + $row)->execute();
+    $database->update('nuruiq_outbox')->fields(['phase' => 'send'] + $row)->execute();
     $this->dispatch();
     $this->assertSame(['POST'], $this->sentMethods());
+    $this->engine->append(new Response(204));
+    $this->dispatch();
+    $this->assertSame(['POST', 'DELETE'], $this->sentMethods());
     $this->assertStatus('not_submitted', $node);
   }
 

@@ -14,11 +14,11 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Schedules documents for sending again.
+ * Schedules documents for sending or removing again.
  */
 #[AsCommand(
   name: 'nuruiq:ingest:retry',
-  description: 'Schedules failed documents, or the given ones, for sending again.',
+  description: 'Schedules failed documents and removals, or the given ones, once more.',
 )]
 final class RetryCommand {
 
@@ -44,7 +44,7 @@ final class RetryCommand {
       // Published before this module was installed, or not published at all.
       $node = $this->entityTypeManager->getStorage('node')->loadUnchanged($nid);
       if ($node instanceof NodeInterface && DocumentPayload::isSendable($node)) {
-        $this->outbox->add($nid, (int) $node->getRevisionId(), bin2hex(random_bytes(16)));
+        $this->outbox->add($nid, (string) $node->uuid(), (int) $node->getRevisionId(), bin2hex(random_bytes(16)));
         $scheduled++;
       }
     }

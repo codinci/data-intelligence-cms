@@ -71,11 +71,13 @@ final class Dispatcher {
       $node = $this->entityTypeManager->getStorage('node')->loadUnchanged($item->nid);
       // Check again now: the row may describe a state that has passed.
       if (!$node instanceof NodeInterface || !DocumentPayload::isSendable($node)) {
-        $this->outbox->remove($item->nid, $item->token);
+        $item->phase === Phase::Remove
+          ? $this->remove($item)
+          : $this->outbox->withdraw($item->nid, $item->vid, $item->correlationId, !$node, $item->token);
         return;
       }
-      if ((int) $node->getRevisionId() !== $item->vid) {
-        $this->outbox->add($item->nid, (int) $node->getRevisionId(), $item->correlationId);
+      if ($item->phase === Phase::Remove || (int) $node->getRevisionId() !== $item->vid) {
+        $this->outbox->add($item->nid, (string) $node->uuid(), (int) $node->getRevisionId(), $item->correlationId);
         return;
       }
       $item->phase === Phase::Send ? $this->send($item, $node) : $this->poll($item, $node);
@@ -88,6 +90,18 @@ final class Dispatcher {
       ]);
       $this->retryOrFail($item, 'dispatch_error');
     }
+  }
+
+  /**
+   * Has the engine delete a document.
+   */
+  private function remove(OutboxItem $item): void {
+    $response = $this->engine->remove($item->uuid, $item->vid, $item->correlationId);
+    if ($response->code === 204) {
+      $this->outbox->forget($item);
+      return;
+    }
+    $this->retryOrFail($item, $response->errorCode());
   }
 
   /**
@@ -139,8 +153,8 @@ final class Dispatcher {
     $status = is_string($response->data['status'] ?? NULL) ? ProcessingStatus::tryFrom($response->data['status']) : NULL;
     if (($response->data['document_uuid'] ?? NULL) !== $node->uuid()
       || !is_int($revision)
-      // Only the CMS uses this one, for documents the engine does not have.
-      || !$status || $status === ProcessingStatus::NotSubmitted) {
+      // Only the CMS uses these two.
+      || !$status || $status === ProcessingStatus::NotSubmitted || $status === ProcessingStatus::Removing) {
       $this->fail($item, 'invalid_response');
       return;
     }
@@ -161,6 +175,8 @@ final class Dispatcher {
 
   /**
    * Schedules another attempt. Gives up on sending after many.
+   *
+   * Never gives up on a removal: the engine would keep what nobody may see.
    */
   private function retryOrFail(OutboxItem $item, string $error_code): void {
     $attempts = $item->attempts + 1;
@@ -169,14 +185,22 @@ final class Dispatcher {
       $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), error_code: $error_code);
       return;
     }
-    if ($attempts >= self::MAX_SEND_ATTEMPTS) {
+    if ($item->phase === Phase::Remove) {
+      $this->logger->error('The engine still has document @nid, revision @vid, which is no longer published: @code (@correlation_id)', [
+        '@nid' => $item->nid,
+        '@vid' => $item->vid,
+        '@code' => $error_code,
+        '@correlation_id' => $item->correlationId,
+      ]);
+    }
+    elseif ($attempts >= self::MAX_SEND_ATTEMPTS) {
       $this->fail($item, $error_code);
       return;
     }
     // From half a minute up to an hour. Random, so that documents which failed
     // together do not all return together.
     $delay = min(30 * 2 ** ($attempts - 1), 3600);
-    $this->outbox->advance($item, Phase::Send, $attempts, random_int(intdiv($delay, 2), $delay), error_code: $error_code);
+    $this->outbox->advance($item, $item->phase, $attempts, random_int(intdiv($delay, 2), $delay), error_code: $error_code);
   }
 
   /**

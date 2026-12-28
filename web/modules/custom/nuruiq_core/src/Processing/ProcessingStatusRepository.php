@@ -53,10 +53,11 @@ final class ProcessingStatusRepository {
   }
 
   /**
-   * Forgets a deleted document.
+   * Forgets a document that is gone or that the engine no longer has.
    */
   public function delete(int $nid): void {
     $this->database->delete(self::TABLE)->condition('nid', $nid)->execute();
+    $this->cacheTagsInvalidator->invalidateTags(['node:' . $nid]);
   }
 
 }
