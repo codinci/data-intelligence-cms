@@ -7,6 +7,7 @@ namespace Drupal\Tests\nuruiq_core\Kernel;
 use Drupal\content_moderation\Form\EntityModerationForm;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Language\LanguageInterface;
 use Drupal\Core\Session\AnonymousUserSession;
 use Drupal\file\Entity\File;
 use Drupal\node\Form\NodeRevisionRevertForm;
@@ -124,6 +125,47 @@ final class ReviewedContentTest extends ExportedConfigTestBase {
       ->condition('field_access_level', 'public')
       ->execute();
     $this->assertSame([], $public);
+  }
+
+  /**
+   * An old archived revision cannot take a restored document offline.
+   */
+  public function testCancelledAccountOfArchivedRevision(): void {
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+    $account = $this->accountWithRole('researcher');
+    $node = $this->createReport('published', 'public', (int) $account->id());
+    $node->set('moderation_state', 'archived')->save();
+    $this->assertFalse($storage->loadUnchanged($node->id())->isPublished());
+    $archived = $storage->loadRevision($node->getRevisionId());
+
+    $owner = $this->accountWithRole('researcher');
+    $this->publishChanges($node->setOwner($owner)->setTitle('Restored'));
+    $archived->save();
+    $this->container->get('module_handler')->invokeAll('user_cancel', [[], $account, 'user_cancel_reassign']);
+    $account->delete();
+
+    $current = $storage->loadUnchanged($node->id());
+    $this->assertTrue($current->isPublished());
+    $this->assertSame('Restored', $current->label());
+    $this->assertSame($owner->id(), $current->getOwnerId());
+  }
+
+  /**
+   * What an earlier check remembered does not decide a later save.
+   */
+  public function testOutdatedCacheIsIgnored(): void {
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+    $node = $this->createReport('published');
+    $first = $node->getRevisionId();
+    $this->publishChanges($node->set('field_access_level', 'restricted'));
+    // As if another process had published after this one looked.
+    $this->container->get('entity.memory_cache')->set(
+      'latest_revision_id:node:' . $node->id(),
+      [LanguageInterface::LANGCODE_DEFAULT => $first],
+    );
+    $this->assertEquals($first, $storage->getLatestRevisionId($node->id()));
+    $storage->loadRevision($first)->save();
+    $this->assertFalse($storage->loadUnchanged($node->id())->access('view', new AnonymousUserSession()));
   }
 
   /**

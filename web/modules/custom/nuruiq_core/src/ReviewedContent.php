@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\nuruiq_core;
 
 use Drupal\content_moderation\ModerationInformationInterface;
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\node\NodeInterface;
@@ -33,33 +34,51 @@ final class ReviewedContent {
   public function __construct(
     private readonly ModerationInformationInterface $moderationInformation,
     private readonly EntityTypeManagerInterface $entityTypeManager,
+    private readonly Connection $database,
   ) {}
 
   /**
    * Whether saving this node claims that somebody reviewed its content.
    */
   public function isClaimed(NodeInterface $node): bool {
-    return !$node->isNew()
-      && $this->moderationInformation->isModeratedEntity($node)
+    return $this->isModerated($node)
       && in_array($node->get('moderation_state')->value, self::REVIEWED_STATES, TRUE);
   }
 
   /**
-   * Whether the claim is true.
+   * Whether a node may be saved in its state.
    *
-   * It is for the newest revision, which the review steps are about, and for
-   * what is online already. Any older revision needs a new review: the content
-   * may have been corrected or restricted since.
+   * Matters for states that vouch for the content or replace what is online.
+   * They are for the newest revision, which the review steps are about, and for
+   * the live one, which may be saved again or archived. An older revision may
+   * have been corrected or restricted since.
+   *
+   * Call it in the transaction that saves the node. It locks the document, so
+   * that nobody can publish another revision between this check and the save.
    */
-  public function isReviewed(NodeInterface $node): bool {
-    $newest = $this->newestRevision($node);
-    if ($node->getLoadedRevisionId() == $newest->getRevisionId() && !$this->differences($node, $newest)) {
+  public function maySave(NodeInterface $node): bool {
+    $archives = $this->isModerated($node) && $node->get('moderation_state')->value === 'archived';
+    if (!$archives && !$this->isClaimed($node)) {
       return TRUE;
     }
-    $live = $this->entityTypeManager->getStorage('node')->loadUnchanged($node->id());
-    assert($live instanceof NodeInterface);
+    // Straight from the table: entity caches may be older than the lock.
+    $query = $this->database->select('node', 'n')
+      ->fields('n', ['vid'])
+      ->condition('nid', $node->id());
+    $query->forUpdate();
+    $live_id = (int) $query->execute()->fetchField();
+    $live = $this->loadRevision($live_id);
+    $newest = $this->newestRevision($node);
+    $loaded_id = (int) $node->getLoadedRevisionId();
+    if ($archives) {
+      return !$live->isPublished() || $loaded_id === $live_id || $loaded_id === (int) $newest->getRevisionId();
+    }
+    if ($loaded_id === (int) $newest->getRevisionId() && !$this->differences($node, $newest)) {
+      return TRUE;
+    }
     return $node->get('moderation_state')->value === 'published'
       && $live->isPublished()
+      && $loaded_id === $live_id
       && !$this->differences($node, $live);
   }
 
@@ -71,14 +90,34 @@ final class ReviewedContent {
   }
 
   /**
+   * Whether the node exists and goes through review steps.
+   */
+  private function isModerated(NodeInterface $node): bool {
+    return !$node->isNew() && $this->moderationInformation->isModeratedEntity($node);
+  }
+
+  /**
    * Loads the newest revision, published or not.
    */
   private function newestRevision(NodeInterface $node): NodeInterface {
+    // Not NodeStorage::getLatestRevisionId(), which remembers its answer.
+    $ids = $this->entityTypeManager->getStorage('node')->getQuery()
+      ->latestRevision()
+      ->accessCheck(FALSE)
+      ->condition('nid', $node->id())
+      ->execute();
+    return $this->loadRevision((int) key($ids));
+  }
+
+  /**
+   * Loads a revision as it is stored.
+   */
+  private function loadRevision(int $vid): NodeInterface {
     /** @var \Drupal\node\NodeStorageInterface $storage */
     $storage = $this->entityTypeManager->getStorage('node');
-    $newest = $storage->loadRevisionUnchanged($storage->getLatestRevisionId($node->id()));
-    assert($newest instanceof NodeInterface);
-    return $newest;
+    $revision = $storage->loadRevisionUnchanged($vid);
+    assert($revision instanceof NodeInterface);
+    return $revision;
   }
 
   /**

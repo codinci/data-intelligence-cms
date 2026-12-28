@@ -30,22 +30,20 @@ final class ReviewHooks {
    *
    * Core has several ways to save a node without validating it, such as the
    * revert forms and bulk actions. Some copy an old revision with its state,
-   * which would put it online at once with its old access level. Whatever did
-   * not go through review becomes a draft here, however it is saved.
+   * which would put it online at once with its old access level, or take the
+   * live version offline. Here such a save becomes a draft, whoever makes it.
    *
    * Runs before content_moderation reads the state in hook_entity_presave().
    */
   #[Hook('node_presave')]
   public function nodePresave(NodeInterface $node): void {
     // Syncing code, such as a migration, takes responsibility itself.
-    if ($node->isSyncing()
-      || !$this->reviewedContent->isClaimed($node)
-      || $this->reviewedContent->isReviewed($node)) {
+    if ($node->isSyncing() || $this->reviewedContent->maySave($node)) {
       return;
     }
     $node->set('moderation_state', 'draft');
-    $this->messenger->addWarning(new TranslatableMarkup('%title was saved as a draft, because this version has not been reviewed.', ['%title' => $node->label()]));
-    $this->logger->notice('Saved node @nid as a draft: revision @vid was not the reviewed version.', [
+    $this->messenger->addWarning(new TranslatableMarkup('%title was saved as a draft, because this is not its current reviewed version.', ['%title' => $node->label()]));
+    $this->logger->notice('Saved node @nid as a draft: revision @vid is not its current reviewed version.', [
       '@nid' => $node->id(),
       '@vid' => $node->getLoadedRevisionId(),
     ]);
