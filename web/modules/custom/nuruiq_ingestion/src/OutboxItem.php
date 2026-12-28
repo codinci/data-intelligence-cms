@@ -1,0 +1,20 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\nuruiq_ingestion;
+
+/**
+ * A document that waits for the dispatcher.
+ */
+final readonly class OutboxItem {
+
+  public function __construct(
+    public int $nid,
+    public int $vid,
+    public Phase $phase,
+    public int $attempts,
+    public string $correlationId,
+  ) {}
+
+}

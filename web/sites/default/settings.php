@@ -45,4 +45,11 @@ if ($proxies = getenv('DRUPAL_TRUSTED_PROXIES')) {
   $settings['reverse_proxy_addresses'] = array_map('trim', explode(',', $proxies));
 }
 
+// Only the worker gets these. Without them documents wait in the outbox.
+$settings['nuruiq_engine'] = [
+  'url' => getenv('ENGINE_URL') ?: '',
+  'key_id' => getenv('INGESTION_KEY_ID') ?: '',
+  'secret' => getenv('INGESTION_SECRET') ?: '',
+];
+
 $config['system.logging']['error_level'] = getenv('APP_ENV') === 'development' ? 'verbose' : 'hide';

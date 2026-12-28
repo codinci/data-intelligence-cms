@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Drupal\Tests\nuruiq_core\Kernel;
 
 use Drupal\Core\Config\FileStorage;
+use Drupal\Core\DependencyInjection\ContainerBuilder;
+use Drupal\Core\StreamWrapper\PrivateStream;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\NodeInterface;
@@ -46,6 +48,7 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     'navigation',
     'node',
     'nuruiq_core',
+    'nuruiq_ingestion',
     'options',
     'page_cache',
     'path',
@@ -75,9 +78,20 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
   /**
    * {@inheritdoc}
    */
+  public function register(ContainerBuilder $container): void {
+    parent::register($container);
+    // Core only does this when the path is set before the container is built.
+    $container->register('stream_wrapper.private', PrivateStream::class)
+      ->addTag('stream_wrapper', ['scheme' => 'private']);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   protected function setUp(): void {
     parent::setUp();
     $this->setSetting('file_private_path', $this->siteDirectory . '/private');
+    mkdir($this->siteDirectory . '/private');
   }
 
   /**
@@ -93,6 +107,7 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     $this->installSchema('file', ['file_usage']);
     $this->installSchema('user', ['users_data']);
     $this->installSchema('nuruiq_core', ['nuruiq_processing_status']);
+    $this->installSchema('nuruiq_ingestion', ['nuruiq_outbox']);
 
     $sync = $this->exportedConfig();
     foreach (self::CONFIG_ENTITIES as $entity_type => [$id_key, $prefix]) {

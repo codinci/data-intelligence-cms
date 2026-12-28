@@ -7,5 +7,7 @@
 - Never save a node to record processing status. Use `ProcessingStatusRepository`.
 - After changing `DocumentGrants`, existing sites need a rebuild: add a deploy hook, and extend `DocumentAccessTest` for direct access and listings.
 - After enabling or removing a module, update the list in `ExportedConfigTestBase`; a test checks it.
-- No slow work and no calls to other services during a web request. Use a queue.
+- No slow work and no calls to other services during a web request. Write to the outbox; `Dispatcher` does the rest in the worker.
+- `Outbox::advance()` must stay conditional on the revision, or an old answer hides a new publication.
+- `tests/fixtures/signature_vector.json` in `nuruiq_ingestion` is identical in the engine repository. Change both, with the contract.
 - Tests run on what is in the image. Rebuild first.
