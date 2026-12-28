@@ -71,7 +71,7 @@ final class DocumentGrants {
    * Types without the field (organisations, projects) are public. On types with
    * it, anything but an explicit "public", including no value, is restricted.
    */
-  private static function isPublic(NodeInterface $node): bool {
+  public static function isPublic(NodeInterface $node): bool {
     return !$node->hasField('field_access_level')
       || $node->get('field_access_level')->value === self::PUBLIC_LEVEL;
   }

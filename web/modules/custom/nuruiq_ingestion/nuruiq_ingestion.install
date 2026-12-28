@@ -1,0 +1,44 @@
+<?php
+
+/**
+ * @file
+ * Install hooks for NuruIQ Ingestion.
+ */
+
+/**
+ * Implements hook_schema().
+ */
+function nuruiq_ingestion_schema(): array {
+  return [
+    'nuruiq_outbox' => [
+      'description' => 'What still has to be said to, or asked of, the engine. One row per document.',
+      'fields' => [
+        'nid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+        'vid' => [
+          'description' => 'The published revision. A newer one replaces the row.',
+          'type' => 'int',
+          'unsigned' => TRUE,
+          'not null' => TRUE,
+        ],
+        'token' => [
+          'description' => 'Changes with every write, so that an outdated answer is recognised.',
+          'type' => 'varchar_ascii',
+          'length' => 32,
+          'not null' => TRUE,
+        ],
+        'phase' => [
+          'description' => 'send, poll, done or failed.',
+          'type' => 'varchar_ascii',
+          'length' => 16,
+          'not null' => TRUE,
+        ],
+        'attempts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+        'next_attempt' => ['type' => 'int', 'size' => 'big', 'not null' => TRUE],
+        'error_code' => ['type' => 'varchar_ascii', 'length' => 64],
+        'correlation_id' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      ],
+      'primary key' => ['nid'],
+      'indexes' => ['due' => ['phase', 'next_attempt']],
+    ],
+  ];
+}

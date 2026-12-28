@@ -10,6 +10,7 @@ Start it through `data-intelligence-infrastructure`. It needs MariaDB and the va
 |---|---|
 | `config/sync` | Exported configuration, the source of truth for types, fields, roles and workflow |
 | `web/modules/custom/nuruiq_core` | Access grants, processing status, reference data, health check |
+| `web/modules/custom/nuruiq_ingestion` | Outbox, signed requests to the engine, retries |
 | `scripts/init-site.sh` | Installs an empty database or updates an existing site |
 | `web/sites/default/settings.php` | Reads every environment-specific value from the environment |
 | `vendor`, `web/core` | Installed by Composer in the image; not in Git |
@@ -28,7 +29,7 @@ Draft → Editorial Review → Approved → Published → Archived → (restore)
 | Administrator | Everything |
 | Public | Read published public content |
 
-Changing anything published starts a new draft, which goes through review while the old version stays online.
+Changing anything published starts a new draft, which goes through review while the old version stays online. So does reverting to an old revision. The rule applies whenever a node is saved: whatever claims to be approved or published but was not reviewed becomes a draft.
 
 ## Common tasks
 
@@ -39,6 +40,7 @@ docker compose exec cms dr user:login                # one-time sign-in link
 docker compose exec cms dr config:export --yes       # after a change in the UI
 docker compose exec cms dr config:status             # differences from config/sync
 docker compose exec cms dr cache:rebuild             # after changing hooks or services
+docker compose exec cms dr nuruiq:ingest:retry       # send failed documents again
 docker compose build cms-init                        # before running tests
 ```
 

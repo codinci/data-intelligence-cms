@@ -7,6 +7,9 @@
 - Never save a node to record processing status. Use `ProcessingStatusRepository`.
 - After changing `DocumentGrants`, existing sites need a rebuild: add a deploy hook, and extend `DocumentAccessTest` for direct access and listings.
 - After enabling or removing a module, update the list in `ExportedConfigTestBase`; a test checks it.
-- No slow work and no calls to other services during a web request. Use a queue.
+- No slow work and no calls to other services during a web request. Write to the outbox; `Dispatcher` does the rest in the worker.
+- `Outbox::advance()` must stay conditional on the token, or an old answer hides a new publication or a retry.
+- Code cannot publish changed content in one save: `ReviewHooks::nodePresave()` makes it a draft. Go through `draft`, `approved` and `published`, as `publishChanges()` in the tests does. Keep the rule there, not in single forms: core has many ways to save a node without validating it.
+- `tests/fixtures/signature_vector.json` in `nuruiq_ingestion` is identical in the engine repository. Change both, with the contract.
 - `composer.json` lifts `masterminds/html5` above the version that `drupal/core-recommended` pins, because of security advisories of 2026-12-28. Remove the line once a Drupal release has a fixed version.
 - Tests run on what is in the image. Rebuild first.

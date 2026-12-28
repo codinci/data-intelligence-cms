@@ -24,6 +24,7 @@ module:
   navigation: 0
   node: 0
   nuruiq_core: 0
+  nuruiq_ingestion: 0
   options: 0
   page_cache: 0
   path: 0

@@ -1,0 +1,7 @@
+name: 'NuruIQ Ingestion'
+type: module
+description: 'Sends published documents to the engine and follows their processing status.'
+package: NuruIQ
+core_version_requirement: ^11.5 || ^12
+dependencies:
+  - nuruiq_core:nuruiq_core
