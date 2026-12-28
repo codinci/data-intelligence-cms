@@ -36,8 +36,19 @@ final class Outbox {
    * A withdrawal that the engine has not confirmed stays in the row. Otherwise
    * the engine would keep the older revisions, and if it refused the new one,
    * it would even go on treating them as current.
+   *
+   * @param int $nid
+   *   The node ID.
+   * @param string $uuid
+   *   The node UUID.
+   * @param int $vid
+   *   The published revision.
+   * @param string $correlation_id
+   *   Links the work to the request that caused it.
+   * @param string|null $token
+   *   Only schedule it if nobody changed the row since this token was read.
    */
-  public function add(int $nid, string $uuid, int $vid, string $correlation_id): void {
+  public function add(int $nid, string $uuid, int $vid, string $correlation_id, ?string $token = NULL): void {
     $transaction = $this->database->startTransaction();
     try {
       $fields = [
@@ -50,11 +61,11 @@ final class Outbox {
         'error_code' => NULL,
         'correlation_id' => $correlation_id,
       ];
-      // The insert fails if a row exists: a newer one, or one that somebody
-      // else inserted a moment ago and that may be older. So look once more.
-      $scheduled = $this->replaceOlder($nid, $vid, $fields) || $this->insert($nid, $fields);
-      if (!$scheduled) {
-        $scheduled = $this->replaceOlder($nid, $vid, $fields);
+      $scheduled = $this->replaceOlder($nid, $vid, $fields, $token);
+      if (!$scheduled && $token === NULL) {
+        // The insert fails if a row exists: a newer one, or one that somebody
+        // else inserted a moment ago and that may be older. So look once more.
+        $scheduled = $this->insert($nid, $fields) || $this->replaceOlder($nid, $vid, $fields);
       }
       if ($scheduled) {
         $this->status->set($nid, $vid, ProcessingStatus::Queued);
@@ -276,8 +287,8 @@ final class Outbox {
   /**
    * Overwrites the row of a document unless it is about a newer revision.
    */
-  private function replaceOlder(int $nid, int $vid, array $fields): bool {
-    return (bool) $this->database->update(self::TABLE)
+  private function replaceOlder(int $nid, int $vid, array $fields, ?string $token = NULL): bool {
+    $query = $this->database->update(self::TABLE)
       ->fields($fields)
       // Only what came before this revision was withdrawn. There is nothing
       // before the first one.
@@ -286,8 +297,11 @@ final class Outbox {
         ':previous' => $vid > 1 ? $vid - 1 : NULL,
       ])
       ->condition('nid', $nid)
-      ->condition('vid', $vid, '<=')
-      ->execute();
+      ->condition('vid', $vid, '<=');
+    if ($token !== NULL) {
+      $query->condition('token', $token);
+    }
+    return (bool) $query->execute();
   }
 
   /**

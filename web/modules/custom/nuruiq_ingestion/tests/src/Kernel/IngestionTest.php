@@ -357,6 +357,26 @@ final class IngestionTest extends ExportedConfigTestBase {
   }
 
   /**
+   * A worker that was stuck does not weaken a withdrawal it has not seen.
+   */
+  public function testLateRepairDoesNotWeakenWithdrawal(): void {
+    $node = $this->createDocument();
+    $nid = (int) $node->id();
+    $vid = (int) $node->getRevisionId();
+    $outbox = $this->container->get(Outbox::class);
+    $seen = $outbox->due(1)[0]->token;
+    File::load($node->get('field_document')->target_id)?->delete();
+
+    $outbox->add($nid, (string) $node->uuid(), $vid, 'late-worker', $seen);
+    $item = $outbox->due(1)[0];
+    $this->assertSame([Phase::Remove, $vid], [$item->phase, $item->withdrawnVid]);
+    // Nor does it bring back a row that is no longer needed.
+    $outbox->forget($item);
+    $outbox->add($nid, (string) $node->uuid(), $vid, 'late-worker', $seen);
+    $this->assertSame([], $outbox->due(1));
+  }
+
+  /**
    * Deleting the file withdraws the documents that show it.
    */
   public function testDeletedFileIsRemoved(): void {
@@ -423,6 +443,8 @@ final class IngestionTest extends ExportedConfigTestBase {
     $schema->dropField('nuruiq_outbox', 'uuid');
     $schema->dropField('nuruiq_outbox', 'withdrawn_vid');
     $this->container->get('module_handler')->loadInclude('nuruiq_ingestion', 'install');
+    nuruiq_ingestion_update_11001();
+    // Drupal repeats an update that was interrupted.
     nuruiq_ingestion_update_11001();
     $due = $this->container->get(Outbox::class)->due(1);
     $this->assertSame([$node->uuid(), Phase::Send], [$due[0]->uuid, $due[0]->phase]);

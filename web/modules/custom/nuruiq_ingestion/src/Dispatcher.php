@@ -76,7 +76,7 @@ final class Dispatcher {
         return;
       }
       if ($item->phase === Phase::Remove || (int) $node->getRevisionId() !== $item->vid) {
-        $this->outbox->add($item->nid, (string) $node->uuid(), (int) $node->getRevisionId(), $item->correlationId);
+        $this->outbox->add($item->nid, (string) $node->uuid(), (int) $node->getRevisionId(), $item->correlationId, $item->token);
         return;
       }
       if ($item->withdrawnVid !== NULL) {
