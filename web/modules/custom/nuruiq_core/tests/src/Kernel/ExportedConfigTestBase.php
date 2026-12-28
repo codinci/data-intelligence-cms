@@ -159,4 +159,13 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     return $node;
   }
 
+  /**
+   * Publishes changed content the regular way, through every review step.
+   */
+  protected function publishChanges(NodeInterface $node): void {
+    foreach (['draft', 'approved', 'published'] as $state) {
+      $node->set('moderation_state', $state)->save();
+    }
+  }
+
 }

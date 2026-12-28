@@ -20,6 +20,12 @@ function nuruiq_ingestion_schema(): array {
           'unsigned' => TRUE,
           'not null' => TRUE,
         ],
+        'token' => [
+          'description' => 'Changes with every write, so that an outdated answer is recognised.',
+          'type' => 'varchar_ascii',
+          'length' => 32,
+          'not null' => TRUE,
+        ],
         'phase' => [
           'description' => 'send, poll, done or failed.',
           'type' => 'varchar_ascii',

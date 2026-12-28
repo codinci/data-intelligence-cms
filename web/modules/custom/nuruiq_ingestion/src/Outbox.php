@@ -38,22 +38,18 @@ final class Outbox {
     try {
       $fields = [
         'vid' => $vid,
+        'token' => $this->newToken(),
         'phase' => Phase::Send->value,
         'attempts' => 0,
         'next_attempt' => $this->time->getCurrentTime(),
         'error_code' => NULL,
         'correlation_id' => $correlation_id,
       ];
-      $scheduled = $this->replaceOlder($nid, $vid, $fields);
-      if (!$scheduled && !$this->exists($nid)) {
-        try {
-          $this->database->insert(self::TABLE)->fields(['nid' => $nid] + $fields)->execute();
-          $scheduled = TRUE;
-        }
-        catch (IntegrityConstraintViolationException) {
-          // Somebody else inserted the row a moment ago.
-          $scheduled = $this->replaceOlder($nid, $vid, $fields);
-        }
+      // The insert fails if a row exists: a newer one, or one that somebody
+      // else inserted a moment ago and that may be older. So look once more.
+      $scheduled = $this->replaceOlder($nid, $vid, $fields) || $this->insert($nid, $fields);
+      if (!$scheduled) {
+        $scheduled = $this->replaceOlder($nid, $vid, $fields);
       }
       if ($scheduled) {
         $this->status->set($nid, $vid, ProcessingStatus::Queued);
@@ -76,6 +72,7 @@ final class Outbox {
     try {
       $known = $this->database->update(self::TABLE)
         ->fields([
+          'token' => $this->newToken(),
           'phase' => Phase::Send->value,
           'attempts' => 0,
           'next_attempt' => $this->time->getCurrentTime(),
@@ -101,15 +98,15 @@ final class Outbox {
    *
    * @param int $nid
    *   The node ID.
-   * @param int|null $vid
-   *   Only forget it if this is still the revision in the outbox.
+   * @param string|null $token
+   *   Only forget it if nobody changed the row since this token was read.
    */
-  public function remove(int $nid, ?int $vid = NULL): void {
+  public function remove(int $nid, ?string $token = NULL): void {
     $transaction = $this->database->startTransaction();
     try {
       $query = $this->database->delete(self::TABLE)->condition('nid', $nid);
-      if ($vid !== NULL) {
-        $query->condition('vid', $vid);
+      if ($token !== NULL) {
+        $query->condition('token', $token);
       }
       if ($query->execute()) {
         $this->status->delete($nid);
@@ -129,7 +126,7 @@ final class Outbox {
    */
   public function due(int $limit): array {
     $rows = $this->database->select(self::TABLE, 'o')
-      ->fields('o', ['nid', 'vid', 'phase', 'attempts', 'correlation_id'])
+      ->fields('o', ['nid', 'vid', 'token', 'phase', 'attempts', 'correlation_id'])
       ->condition('phase', [Phase::Send->value, Phase::Poll->value], 'IN')
       ->condition('next_attempt', $this->time->getCurrentTime(), '<=')
       ->orderBy('next_attempt')
@@ -138,7 +135,7 @@ final class Outbox {
       ->execute();
     $items = [];
     foreach ($rows as $row) {
-      $items[] = new OutboxItem((int) $row->nid, (int) $row->vid, Phase::from($row->phase), (int) $row->attempts, $row->correlation_id);
+      $items[] = new OutboxItem((int) $row->nid, (int) $row->vid, $row->token, Phase::from($row->phase), (int) $row->attempts, $row->correlation_id);
     }
     return $items;
   }
@@ -161,21 +158,22 @@ final class Outbox {
    * Records the outcome of a step.
    *
    * @return bool
-   *   FALSE if a newer revision replaced the item in the meantime. Then nothing
-   *   is recorded.
+   *   FALSE if the item was replaced or scheduled again in the meantime. Then
+   *   nothing is recorded.
    */
   public function advance(OutboxItem $item, Phase $phase, int $attempts = 0, int $delay = 0, ?ProcessingStatus $status = NULL, ?string $error_code = NULL): bool {
     $transaction = $this->database->startTransaction();
     try {
       $updated = $this->database->update(self::TABLE)
         ->fields([
+          'token' => $this->newToken(),
           'phase' => $phase->value,
           'attempts' => $attempts,
           'next_attempt' => $this->time->getCurrentTime() + $delay,
           'error_code' => $error_code === NULL ? NULL : substr($error_code, 0, 64),
         ])
         ->condition('nid', $item->nid)
-        ->condition('vid', $item->vid)
+        ->condition('token', $item->token)
         ->execute();
       // The row stays locked until the commit, so a publication that happens
       // now writes its "queued" after this status and not before it.
@@ -202,14 +200,23 @@ final class Outbox {
   }
 
   /**
-   * Whether the outbox has a row for a document.
+   * Adds a row unless the document has one.
    */
-  private function exists(int $nid): bool {
-    return (bool) $this->database->select(self::TABLE, 'o')
-      ->fields('o', ['nid'])
-      ->condition('nid', $nid)
-      ->execute()
-      ->fetchField();
+  private function insert(int $nid, array $fields): bool {
+    try {
+      $this->database->insert(self::TABLE)->fields(['nid' => $nid] + $fields)->execute();
+    }
+    catch (IntegrityConstraintViolationException) {
+      return FALSE;
+    }
+    return TRUE;
+  }
+
+  /**
+   * Returns a value that no other write uses.
+   */
+  private function newToken(): string {
+    return bin2hex(random_bytes(16));
   }
 
 }

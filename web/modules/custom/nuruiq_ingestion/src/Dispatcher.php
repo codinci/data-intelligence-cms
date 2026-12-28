@@ -71,7 +71,7 @@ final class Dispatcher {
       $node = $this->entityTypeManager->getStorage('node')->loadUnchanged($item->nid);
       // Check again now: the row may describe a state that has passed.
       if (!$node instanceof NodeInterface || !DocumentPayload::isSendable($node)) {
-        $this->outbox->remove($item->nid, $item->vid);
+        $this->outbox->remove($item->nid, $item->token);
         return;
       }
       if ((int) $node->getRevisionId() !== $item->vid) {
@@ -101,7 +101,7 @@ final class Dispatcher {
     }
     $response = $this->engine->register($this->payload->build($node, $file), $file->getFileUri(), $item->correlationId);
     if ($response->code === 200 || $response->code === 202) {
-      $this->follow($item, $response, 0);
+      $this->follow($item, $node, $response, 0);
     }
     elseif ($response->mayPass()) {
       $this->retryOrFail($item, $response->errorCode());
@@ -117,7 +117,7 @@ final class Dispatcher {
   private function poll(OutboxItem $item, NodeInterface $node): void {
     $response = $this->engine->status((string) $node->uuid(), $item->correlationId);
     if ($response->code === 200) {
-      $this->follow($item, $response, $item->attempts + 1);
+      $this->follow($item, $node, $response, $item->attempts + 1);
     }
     elseif ($response->code === 404) {
       // The engine lost it, for example after restoring a backup.
@@ -134,10 +134,13 @@ final class Dispatcher {
   /**
    * Records the state that the engine reported.
    */
-  private function follow(OutboxItem $item, EngineResponse $response, int $attempts): void {
+  private function follow(OutboxItem $item, NodeInterface $node, EngineResponse $response, int $attempts): void {
     $revision = $response->data['revision_id'] ?? NULL;
     $status = is_string($response->data['status'] ?? NULL) ? ProcessingStatus::tryFrom($response->data['status']) : NULL;
-    if (!is_int($revision) || !$status) {
+    if (($response->data['document_uuid'] ?? NULL) !== $node->uuid()
+      || !is_int($revision)
+      // Only the CMS uses this one, for documents the engine does not have.
+      || !$status || $status === ProcessingStatus::NotSubmitted) {
       $this->fail($item, 'invalid_response');
       return;
     }

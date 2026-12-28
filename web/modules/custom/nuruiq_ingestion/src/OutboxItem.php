@@ -12,6 +12,7 @@ final readonly class OutboxItem {
   public function __construct(
     public int $nid,
     public int $vid,
+    public string $token,
     public Phase $phase,
     public int $attempts,
     public string $correlationId,

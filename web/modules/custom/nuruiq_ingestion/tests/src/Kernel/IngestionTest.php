@@ -55,9 +55,9 @@ final class IngestionTest extends ExportedConfigTestBase {
   private array $sent = [];
 
   /**
-   * Seconds added to the real time.
+   * The time, which only changes when a test says so.
    */
-  private int $later = 0;
+  private int $now = 1767225600;
 
   /**
    * {@inheritdoc}
@@ -75,8 +75,8 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->container->set('http_client', new Client(['handler' => $stack]));
 
     $time = $this->createStub(TimeInterface::class);
-    $time->method('getCurrentTime')->willReturnCallback(fn (): int => time() + $this->later);
-    $time->method('getRequestTime')->willReturnCallback(fn (): int => time() + $this->later);
+    $time->method('getCurrentTime')->willReturnCallback(fn (): int => $this->now);
+    $time->method('getRequestTime')->willReturnCallback(fn (): int => $this->now);
     $this->container->set('datetime.time', $time);
     // The environment is shared, so rows of other tests may still be there.
     $this->container->get('database')->truncate('nuruiq_outbox')->execute();
@@ -111,7 +111,7 @@ final class IngestionTest extends ExportedConfigTestBase {
    * Runs the dispatcher after some time has passed.
    */
   private function dispatch(int $later = 0): int {
-    $this->later += $later;
+    $this->now += $later;
     return $this->container->get(Dispatcher::class)->run();
   }
 
@@ -120,6 +120,7 @@ final class IngestionTest extends ExportedConfigTestBase {
    */
   private function answer(NodeInterface $node, string $status, int $code = 200, array $more = []): void {
     $this->engine->append(new Response($code, [], Json::encode($more + [
+      'document_uuid' => $node->uuid(),
       'revision_id' => (int) $node->getRevisionId(),
       'status' => $status,
     ])));
@@ -307,6 +308,8 @@ final class IngestionTest extends ExportedConfigTestBase {
     yield 'refused' => [422, ['type' => 'urn:nuruiq:problem:invalid_metadata'], 'invalid_metadata'];
     yield 'unknown refusal' => [418, [], 'http_418'];
     yield 'not what was agreed' => [200, ['status' => 'splendid'], 'invalid_response'];
+    yield 'not a state of the engine' => [200, ['status' => 'not_submitted'], 'invalid_response'];
+    yield 'about another document' => [200, ['document_uuid' => 'other'], 'invalid_response'];
     yield 'newer known' => [200, ['revision_id' => 99999], 'revision_outdated'];
   }
 
@@ -351,7 +354,11 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->engine->append(function () use ($node, $old): Response {
       $node->set('moderation_state', 'published')->setNewRevision();
       $node->save();
-      return new Response(200, [], Json::encode(['revision_id' => $old, 'status' => 'completed']));
+      return new Response(200, [], Json::encode([
+        'document_uuid' => $node->uuid(),
+        'revision_id' => $old,
+        'status' => 'completed',
+      ]));
     });
     $this->dispatch();
     $this->assertGreaterThan($old, (int) $node->getRevisionId());
@@ -359,6 +366,28 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->answer($node, 'completed');
     $this->assertSame(1, $this->dispatch());
     $this->assertStatus('completed', $node);
+  }
+
+  /**
+   * An answer to an earlier question does not undo a manual retry.
+   */
+  public function testRetryDuringRequest(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'processing', 202);
+    $this->dispatch();
+    $this->engine->append(function () use ($node): Response {
+      $this->container->get(Outbox::class)->retry((int) $node->id());
+      return new Response(200, [], Json::encode([
+        'document_uuid' => $node->uuid(),
+        'revision_id' => (int) $node->getRevisionId(),
+        'status' => 'failed',
+      ]));
+    });
+    $this->dispatch(10);
+    $this->assertStatus('queued', $node);
+    $this->answer($node, 'queued', 202);
+    $this->assertSame(1, $this->dispatch());
+    $this->assertSame(['POST', 'GET', 'POST'], $this->sentMethods());
   }
 
   /**
@@ -380,8 +409,8 @@ final class IngestionTest extends ExportedConfigTestBase {
     $node = $this->createDocument();
     $nid = (int) $node->id();
     $old = (int) $node->getRevisionId();
-    $node->set('field_access_level', 'restricted')->setNewRevision();
-    $node->save();
+    $token = $this->container->get(Outbox::class)->due(1)[0]->token;
+    $this->publishChanges($node->set('field_access_level', 'restricted'));
     $outbox = $this->container->get(Outbox::class);
 
     $outbox->add($nid, $old, 'late-request');
@@ -390,7 +419,7 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->assertTrue($outbox->retry($nid));
     $this->assertSame((int) $node->getRevisionId(), $outbox->due(1)[0]->vid);
     // An outdated removal does not remove it either.
-    $outbox->remove($nid, $old);
+    $outbox->remove($nid, $token);
     $this->assertCount(1, $outbox->due(1));
   }
 

@@ -29,7 +29,7 @@ Draft → Editorial Review → Approved → Published → Archived → (restore)
 | Administrator | Everything |
 | Public | Read published public content |
 
-Changing anything published starts a new draft, which goes through review while the old version stays online. So does reverting to an old revision.
+Changing anything published starts a new draft, which goes through review while the old version stays online. So does reverting to an old revision. The rule applies whenever a node is saved: whatever claims to be approved or published but was not reviewed becomes a draft.
 
 ## Common tasks
 

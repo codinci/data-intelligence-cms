@@ -100,14 +100,14 @@ final class DocumentAccessTest extends ExportedConfigTestBase {
   }
 
   /**
-   * Restricting a public document takes effect at once.
+   * Restricting a public document takes effect as soon as it is published.
    */
   public function testRestrictingPublishedDocument(): void {
     $anonymous = new AnonymousUserSession();
     $node = $this->createReport('published');
     $this->assertTrue($this->isListed($node, $anonymous));
 
-    $node->set('field_access_level', 'restricted')->save();
+    $this->publishChanges($node->set('field_access_level', 'restricted'));
     $this->container->get('entity_type.manager')->getAccessControlHandler('node')->resetCache();
     $this->assertFalse($node->access('view', $anonymous));
     $this->assertFalse($this->isListed($node, $anonymous));

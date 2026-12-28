@@ -6,13 +6,50 @@ namespace Drupal\nuruiq_core\Hook;
 
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Hook\Attribute\Hook;
+use Drupal\Core\Messenger\MessengerInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\node\NodeInterface;
+use Drupal\nuruiq_core\ReviewedContent;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * Makes sure that what gets approved and published is what was reviewed.
  */
 final class ReviewHooks {
+
+  public function __construct(
+    private readonly ReviewedContent $reviewedContent,
+    private readonly MessengerInterface $messenger,
+    #[Autowire(service: 'logger.channel.default')]
+    private readonly LoggerInterface $logger,
+  ) {}
+
+  /**
+   * Implements hook_ENTITY_TYPE_presave() for nodes.
+   *
+   * Core has several ways to save a node without validating it, such as the
+   * revert forms and bulk actions. Some copy an old revision with its state,
+   * which would put it online at once with its old access level. Whatever did
+   * not go through review becomes a draft here, however it is saved.
+   *
+   * Runs before content_moderation reads the state in hook_entity_presave().
+   */
+  #[Hook('node_presave')]
+  public function nodePresave(NodeInterface $node): void {
+    // Syncing code, such as a migration, takes responsibility itself.
+    if ($node->isSyncing()
+      || !$this->reviewedContent->isClaimed($node)
+      || $this->reviewedContent->isReviewed($node)) {
+      return;
+    }
+    $node->set('moderation_state', 'draft');
+    $this->messenger->addWarning(new TranslatableMarkup('%title was saved as a draft, because this version has not been reviewed.', ['%title' => $node->label()]));
+    $this->logger->notice('Saved node @nid as a draft: revision @vid was not the reviewed version.', [
+      '@nid' => $node->id(),
+      '@vid' => $node->getLoadedRevisionId(),
+    ]);
+  }
 
   /**
    * Implements hook_entity_type_alter().
@@ -41,30 +78,14 @@ final class ReviewHooks {
   }
 
   /**
-   * Implements hook_form_FORM_ID_alter() for the revision revert form.
-   *
-   * The form copies the old revision with its state and saves without
-   * validation. Reverting to a published revision would put it online at once,
-   * with its old access level and without anybody's approval.
+   * Implements hook_form_FORM_ID_alter() for both revision revert forms.
    */
   #[Hook('form_node_revision_revert_confirm_alter')]
+  #[Hook('form_node_revision_revert_translation_confirm_alter')]
   public function revertFormAlter(array &$form): void {
-    array_unshift($form['#submit'], [self::class, 'revertToDraft']);
     $form['description'] = [
-      '#markup' => new TranslatableMarkup('This creates a draft from the old revision. It goes through review like any other change.'),
+      '#markup' => new TranslatableMarkup('This makes a new version from the old revision. It has to be reviewed before it goes online.'),
     ];
-  }
-
-  /**
-   * Form submission callback: turns the revision to copy into a draft.
-   */
-  public static function revertToDraft(array &$form, FormStateInterface $form_state): void {
-    // The same object that the form copies in its own submit handler.
-    $revision = $form_state->getBuildInfo()['args'][0];
-    assert($revision instanceof NodeInterface);
-    if ($revision->hasField('moderation_state')) {
-      $revision->set('moderation_state', 'draft');
-    }
   }
 
   /**
