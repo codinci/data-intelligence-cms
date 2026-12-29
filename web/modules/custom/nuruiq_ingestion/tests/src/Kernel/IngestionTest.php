@@ -6,6 +6,7 @@ namespace Drupal\Tests\nuruiq_ingestion\Kernel;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Serialization\Json;
+use Drupal\Core\Database\IntegrityConstraintViolationException;
 use Drupal\Core\Site\Settings;
 use Drupal\file\Entity\File;
 use Drupal\node\NodeInterface;
@@ -29,6 +30,7 @@ use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Message\RequestInterface;
 use Symfony\Component\Console\Output\NullOutput;
 
@@ -434,14 +436,22 @@ final class IngestionTest extends ExportedConfigTestBase {
 
   /**
    * The update adds the UUID of every document and sends it again.
+   *
+   * @param bool $interrupted
+   *   Whether an earlier run stopped right after it had added the column.
    */
-  public function testUpdateFromFirstVersion(): void {
+  #[TestWith([FALSE])]
+  #[TestWith([TRUE])]
+  public function testUpdateFromFirstVersion(bool $interrupted): void {
     $node = $this->createDocument();
     $this->answer($node, 'completed');
     $this->dispatch();
-    $schema = $this->container->get('database')->schema();
-    $schema->dropField('nuruiq_outbox', 'uuid');
-    $schema->dropField('nuruiq_outbox', 'withdrawn_vid');
+    $database = $this->container->get('database');
+    $database->schema()->dropField('nuruiq_outbox', 'uuid');
+    $database->schema()->dropField('nuruiq_outbox', 'withdrawn_vid');
+    if ($interrupted) {
+      $database->schema()->addField('nuruiq_outbox', 'uuid', ['type' => 'varchar_ascii', 'length' => 128]);
+    }
     $this->container->get('module_handler')->loadInclude('nuruiq_ingestion', 'install');
     nuruiq_ingestion_update_11001();
     // Drupal repeats an update that was interrupted.
@@ -449,6 +459,8 @@ final class IngestionTest extends ExportedConfigTestBase {
     $due = $this->container->get(Outbox::class)->due(1);
     $this->assertSame([$node->uuid(), Phase::Send], [$due[0]->uuid, $due[0]->phase]);
     $this->assertStatus('queued', $node);
+    $this->expectException(IntegrityConstraintViolationException::class);
+    $database->update('nuruiq_outbox')->fields(['uuid' => NULL])->execute();
   }
 
   /**

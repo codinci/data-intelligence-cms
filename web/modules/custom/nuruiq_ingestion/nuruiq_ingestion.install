@@ -67,20 +67,20 @@ function nuruiq_ingestion_schema(): array {
 function nuruiq_ingestion_update_11001(): void {
   $database = \Drupal::database();
   $schema = $database->schema();
+  $uuid = ['type' => 'varchar_ascii', 'length' => 128];
+  // Without a value at first. Drupal can add and fill a required column in one
+  // call, but that takes several statements, and an interruption between them
+  // would look like a finished column.
   if (!$schema->fieldExists('nuruiq_outbox', 'uuid')) {
-    $schema->addField('nuruiq_outbox', 'uuid', [
-      'type' => 'varchar_ascii',
-      'length' => 128,
-      'not null' => TRUE,
-      'initial' => '',
-    ]);
+    $schema->addField('nuruiq_outbox', 'uuid', $uuid);
   }
   if (!$schema->fieldExists('nuruiq_outbox', 'withdrawn_vid')) {
     $schema->addField('nuruiq_outbox', 'withdrawn_vid', ['type' => 'int', 'unsigned' => TRUE]);
   }
-  $database->query('UPDATE {nuruiq_outbox} SET uuid = (SELECT n.uuid FROM {node} n WHERE n.nid = {nuruiq_outbox}.nid) WHERE uuid = :empty AND nid IN (SELECT n.nid FROM {node} n)', [':empty' => '']);
+  $database->query('UPDATE {nuruiq_outbox} SET uuid = (SELECT n.uuid FROM {node} n WHERE n.nid = {nuruiq_outbox}.nid) WHERE uuid IS NULL');
   // The first version had no rows for deleted documents.
-  $database->delete('nuruiq_outbox')->condition('uuid', '')->execute();
+  $database->delete('nuruiq_outbox')->isNull('uuid')->execute();
+  $schema->changeField('nuruiq_outbox', 'uuid', 'uuid', $uuid + ['not null' => TRUE]);
   $outbox = \Drupal::service(Outbox::class);
   foreach ($database->select('nuruiq_outbox', 'o')->fields('o', ['nid'])->execute()->fetchCol() as $nid) {
     $outbox->retry((int) $nid);
