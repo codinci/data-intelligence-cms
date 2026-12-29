@@ -5,6 +5,8 @@
  * Install hooks for NuruIQ Ingestion.
  */
 
+use Drupal\nuruiq_ingestion\Outbox;
+
 /**
  * Implements hook_schema().
  */
@@ -14,11 +16,22 @@ function nuruiq_ingestion_schema(): array {
       'description' => 'What still has to be said to, or asked of, the engine. One row per document.',
       'fields' => [
         'nid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+        'uuid' => [
+          'description' => 'How the engine knows the document. Kept here because the node may be gone.',
+          'type' => 'varchar_ascii',
+          'length' => 128,
+          'not null' => TRUE,
+        ],
         'vid' => [
-          'description' => 'The published revision. A newer one replaces the row.',
+          'description' => 'The revision to send, or up to which to remove. A newer one replaces it.',
           'type' => 'int',
           'unsigned' => TRUE,
           'not null' => TRUE,
+        ],
+        'withdrawn_vid' => [
+          'description' => 'Set until the engine confirms that it forgot everything up to this revision.',
+          'type' => 'int',
+          'unsigned' => TRUE,
         ],
         'token' => [
           'description' => 'Changes with every write, so that an outdated answer is recognised.',
@@ -27,7 +40,7 @@ function nuruiq_ingestion_schema(): array {
           'not null' => TRUE,
         ],
         'phase' => [
-          'description' => 'send, poll, done or failed.',
+          'description' => 'send, poll, done, failed or remove.',
           'type' => 'varchar_ascii',
           'length' => 16,
           'not null' => TRUE,
@@ -41,4 +54,35 @@ function nuruiq_ingestion_schema(): array {
       'indexes' => ['due' => ['phase', 'next_attempt']],
     ],
   ];
+}
+
+/**
+ * Prepares the removal of documents, and sends all published ones again.
+ *
+ * Until now the engine was not told about withdrawals. Its own update deletes
+ * everything it has, because nobody remembers what was withdrawn.
+ *
+ * May run again after an interruption: databases do not undo schema changes.
+ */
+function nuruiq_ingestion_update_11001(): void {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  $uuid = ['type' => 'varchar_ascii', 'length' => 128];
+  // Without a value at first. Drupal can add and fill a required column in one
+  // call, but that takes several statements, and an interruption between them
+  // would look like a finished column.
+  if (!$schema->fieldExists('nuruiq_outbox', 'uuid')) {
+    $schema->addField('nuruiq_outbox', 'uuid', $uuid);
+  }
+  if (!$schema->fieldExists('nuruiq_outbox', 'withdrawn_vid')) {
+    $schema->addField('nuruiq_outbox', 'withdrawn_vid', ['type' => 'int', 'unsigned' => TRUE]);
+  }
+  $database->query('UPDATE {nuruiq_outbox} SET uuid = (SELECT n.uuid FROM {node} n WHERE n.nid = {nuruiq_outbox}.nid) WHERE uuid IS NULL');
+  // The first version had no rows for deleted documents.
+  $database->delete('nuruiq_outbox')->isNull('uuid')->execute();
+  $schema->changeField('nuruiq_outbox', 'uuid', 'uuid', $uuid + ['not null' => TRUE]);
+  $outbox = \Drupal::service(Outbox::class);
+  foreach ($database->select('nuruiq_outbox', 'o')->fields('o', ['nid'])->execute()->fetchCol() as $nid) {
+    $outbox->retry((int) $nid);
+  }
 }

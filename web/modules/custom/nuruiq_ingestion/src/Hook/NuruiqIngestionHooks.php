@@ -4,20 +4,25 @@ declare(strict_types=1);
 
 namespace Drupal\nuruiq_ingestion\Hook;
 
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Hook\Attribute\Hook;
+use Drupal\file\FileInterface;
 use Drupal\node\NodeInterface;
 use Drupal\nuruiq_ingestion\DocumentPayload;
 use Drupal\nuruiq_ingestion\Outbox;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
- * Notices publications. Only writes to the outbox: no HTTP during a request.
+ * Notices publications and removals.
+ *
+ * Only writes to the outbox: no HTTP during a request.
  */
 final class NuruiqIngestionHooks {
 
   public function __construct(
     private readonly Outbox $outbox,
     private readonly RequestStack $requestStack,
+    private readonly EntityTypeManagerInterface $entityTypeManager,
   ) {}
 
   /**
@@ -31,10 +36,10 @@ final class NuruiqIngestionHooks {
       return;
     }
     if (DocumentPayload::isSendable($node)) {
-      $this->outbox->add((int) $node->id(), (int) $node->getRevisionId(), $this->correlationId());
+      $this->outbox->add((int) $node->id(), (string) $node->uuid(), (int) $node->getRevisionId(), $this->correlationId());
     }
     else {
-      $this->outbox->remove((int) $node->id());
+      $this->outbox->withdraw((int) $node->id(), (int) $node->getRevisionId(), $this->correlationId());
     }
   }
 
@@ -43,7 +48,23 @@ final class NuruiqIngestionHooks {
    */
   #[Hook('node_delete')]
   public function nodeDeleted(NodeInterface $node): void {
-    $this->outbox->remove((int) $node->id());
+    $this->outbox->withdraw((int) $node->id(), (int) $node->getRevisionId(), $this->correlationId(), deleted: TRUE);
+  }
+
+  /**
+   * Implements hook_ENTITY_TYPE_delete() for files.
+   *
+   * The documents keep a reference to nothing and are not saved again.
+   */
+  #[Hook('file_delete')]
+  public function fileDeleted(FileInterface $file): void {
+    $nids = $this->entityTypeManager->getStorage('node')->getQuery()
+      ->accessCheck(FALSE)
+      ->condition('field_document', $file->id())
+      ->execute();
+    foreach ($nids as $vid => $nid) {
+      $this->outbox->withdraw((int) $nid, (int) $vid, $this->correlationId());
+    }
   }
 
   /**

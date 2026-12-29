@@ -32,11 +32,27 @@ final class Outbox {
    *
    * Does nothing if a newer revision is known: callers may have loaded the
    * document before somebody else published it again.
+   *
+   * A withdrawal that the engine has not confirmed stays in the row. Otherwise
+   * the engine would keep the older revisions, and if it refused the new one,
+   * it would even go on treating them as current.
+   *
+   * @param int $nid
+   *   The node ID.
+   * @param string $uuid
+   *   The node UUID.
+   * @param int $vid
+   *   The published revision.
+   * @param string $correlation_id
+   *   Links the work to the request that caused it.
+   * @param string|null $token
+   *   Only schedule it if nobody changed the row since this token was read.
    */
-  public function add(int $nid, int $vid, string $correlation_id): void {
+  public function add(int $nid, string $uuid, int $vid, string $correlation_id, ?string $token = NULL): void {
     $transaction = $this->database->startTransaction();
     try {
       $fields = [
+        'uuid' => $uuid,
         'vid' => $vid,
         'token' => $this->newToken(),
         'phase' => Phase::Send->value,
@@ -45,11 +61,11 @@ final class Outbox {
         'error_code' => NULL,
         'correlation_id' => $correlation_id,
       ];
-      // The insert fails if a row exists: a newer one, or one that somebody
-      // else inserted a moment ago and that may be older. So look once more.
-      $scheduled = $this->replaceOlder($nid, $vid, $fields) || $this->insert($nid, $fields);
-      if (!$scheduled) {
-        $scheduled = $this->replaceOlder($nid, $vid, $fields);
+      $scheduled = $this->replaceOlder($nid, $vid, $fields, $token);
+      if (!$scheduled && $token === NULL) {
+        // The insert fails if a row exists: a newer one, or one that somebody
+        // else inserted a moment ago and that may be older. So look once more.
+        $scheduled = $this->insert($nid, $fields) || $this->replaceOlder($nid, $vid, $fields);
       }
       if ($scheduled) {
         $this->status->set($nid, $vid, ProcessingStatus::Queued);
@@ -62,7 +78,7 @@ final class Outbox {
   }
 
   /**
-   * Schedules the revision that is already in the outbox once more.
+   * Schedules what is already in the outbox once more, without waiting.
    *
    * @return bool
    *   FALSE if the outbox does not know the document.
@@ -73,17 +89,23 @@ final class Outbox {
       $known = $this->database->update(self::TABLE)
         ->fields([
           'token' => $this->newToken(),
-          'phase' => Phase::Send->value,
           'attempts' => 0,
           'next_attempt' => $this->time->getCurrentTime(),
           'error_code' => NULL,
+        ])
+        // A removal stays a removal.
+        ->expression('phase', 'CASE WHEN phase = :remove THEN phase ELSE :send END', [
+          ':remove' => Phase::Remove->value,
+          ':send' => Phase::Send->value,
         ])
         ->condition('nid', $nid)
         ->execute();
       if ($known) {
         // The update locked the row, so the revision cannot change now.
-        $vid = $this->database->select(self::TABLE, 'o')->fields('o', ['vid'])->condition('nid', $nid)->execute()->fetchField();
-        $this->status->set($nid, (int) $vid, ProcessingStatus::Queued);
+        $row = $this->database->select(self::TABLE, 'o')->fields('o', ['vid', 'phase'])->condition('nid', $nid)->execute()->fetchAssoc();
+        if ($row && $row['phase'] === Phase::Send->value) {
+          $this->status->set($nid, (int) $row['vid'], ProcessingStatus::Queued);
+        }
       }
     }
     catch (\Exception $exception) {
@@ -94,22 +116,48 @@ final class Outbox {
   }
 
   /**
-   * Forgets a document that is gone or no longer published.
+   * Schedules the removal of a document that is gone or no longer published.
+   *
+   * Does nothing for a document that was never in the outbox: the engine does
+   * not have it.
    *
    * @param int $nid
    *   The node ID.
+   * @param int $vid
+   *   The engine forgets this revision and all before it.
+   * @param string $correlation_id
+   *   Links the removal to the request that caused it.
+   * @param bool $deleted
+   *   Whether the node is gone, so that there is nothing to show a status for.
    * @param string|null $token
-   *   Only forget it if nobody changed the row since this token was read.
+   *   Only schedule it if nobody changed the row since this token was read.
    */
-  public function remove(int $nid, ?string $token = NULL): void {
+  public function withdraw(int $nid, int $vid, string $correlation_id, bool $deleted = FALSE, ?string $token = NULL): void {
     $transaction = $this->database->startTransaction();
     try {
-      $query = $this->database->delete(self::TABLE)->condition('nid', $nid);
+      $query = $this->database->update(self::TABLE)
+        ->fields([
+          'token' => $this->newToken(),
+          'phase' => Phase::Remove->value,
+          'attempts' => 0,
+          'next_attempt' => $this->time->getCurrentTime(),
+          'error_code' => NULL,
+          'correlation_id' => $correlation_id,
+        ])
+        // The caller may hold an older copy than the one that was sent.
+        ->expression('vid', 'CASE WHEN vid < :older THEN :newer ELSE vid END', [':older' => $vid, ':newer' => $vid])
+        // The same again, because databases differ in whether "vid" has its new
+        // value here.
+        ->expression('withdrawn_vid', 'CASE WHEN vid < :older2 THEN :newer2 ELSE vid END', [
+          ':older2' => $vid,
+          ':newer2' => $vid,
+        ])
+        ->condition('nid', $nid);
       if ($token !== NULL) {
         $query->condition('token', $token);
       }
-      if ($query->execute()) {
-        $this->status->delete($nid);
+      if ($query->execute() && !$deleted) {
+        $this->status->set($nid, $vid, ProcessingStatus::Removing);
       }
     }
     catch (\Exception $exception) {
@@ -119,23 +167,68 @@ final class Outbox {
   }
 
   /**
-   * Returns documents whose next step is due, longest waiting first.
+   * Records that the engine has forgotten the withdrawn revisions.
+   *
+   * What remains is to send the publication that followed.
+   */
+  public function withdrawn(OutboxItem $item): void {
+    $this->database->update(self::TABLE)
+      ->fields([
+        'token' => $this->newToken(),
+        'withdrawn_vid' => NULL,
+        'attempts' => 0,
+        'error_code' => NULL,
+      ])
+      ->condition('nid', $item->nid)
+      ->condition('token', $item->token)
+      ->execute();
+  }
+
+  /**
+   * Forgets a document that the engine has removed.
+   *
+   * Does nothing if the document was published again in the meantime.
+   */
+  public function forget(OutboxItem $item): void {
+    $transaction = $this->database->startTransaction();
+    try {
+      $forgotten = $this->database->delete(self::TABLE)
+        ->condition('nid', $item->nid)
+        ->condition('token', $item->token)
+        ->execute();
+      if ($forgotten) {
+        $this->status->delete($item->nid);
+      }
+    }
+    catch (\Exception $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
+   * Returns documents whose next step is due.
+   *
+   * Removals come first, then whatever has waited longest.
    *
    * @return \Drupal\nuruiq_ingestion\OutboxItem[]
    *   The items.
    */
   public function due(int $limit): array {
-    $rows = $this->database->select(self::TABLE, 'o')
-      ->fields('o', ['nid', 'vid', 'token', 'phase', 'attempts', 'correlation_id'])
-      ->condition('phase', [Phase::Send->value, Phase::Poll->value], 'IN')
+    $query = $this->database->select(self::TABLE, 'o')
+      ->fields('o', ['nid', 'uuid', 'vid', 'token', 'phase', 'attempts', 'correlation_id', 'withdrawn_vid']);
+    $query->addExpression('CASE WHEN withdrawn_vid IS NULL THEN 1 ELSE 0 END', 'turn');
+    $rows = $query
+      ->condition('phase', [Phase::Remove->value, Phase::Send->value, Phase::Poll->value], 'IN')
       ->condition('next_attempt', $this->time->getCurrentTime(), '<=')
+      ->orderBy('turn')
       ->orderBy('next_attempt')
       ->orderBy('nid')
       ->range(0, $limit)
       ->execute();
     $items = [];
     foreach ($rows as $row) {
-      $items[] = new OutboxItem((int) $row->nid, (int) $row->vid, $row->token, Phase::from($row->phase), (int) $row->attempts, $row->correlation_id);
+      $items[] = new OutboxItem((int) $row->nid, $row->uuid, (int) $row->vid, $row->token, Phase::from($row->phase), (int) $row->attempts, $row->correlation_id, $row->withdrawn_vid === NULL ? NULL : (int) $row->withdrawn_vid);
     }
     return $items;
   }
@@ -143,15 +236,18 @@ final class Outbox {
   /**
    * Returns the documents that need a person to look at them.
    *
+   * Removals are never given up, but one that meets a problem is included.
+   *
    * @return int[]
    *   Node IDs.
    */
   public function failed(): array {
-    return array_map(intval(...), $this->database->select(self::TABLE, 'o')
-      ->fields('o', ['nid'])
-      ->condition('phase', Phase::Failed->value)
-      ->execute()
-      ->fetchCol());
+    $query = $this->database->select(self::TABLE, 'o')->fields('o', ['nid']);
+    $stuck = $query->andConditionGroup()
+      ->isNotNull('withdrawn_vid')
+      ->isNotNull('error_code');
+    $query->condition($query->orConditionGroup()->condition('phase', Phase::Failed->value)->condition($stuck));
+    return array_map(intval(...), $query->execute()->fetchCol());
   }
 
   /**
@@ -191,12 +287,21 @@ final class Outbox {
   /**
    * Overwrites the row of a document unless it is about a newer revision.
    */
-  private function replaceOlder(int $nid, int $vid, array $fields): bool {
-    return (bool) $this->database->update(self::TABLE)
+  private function replaceOlder(int $nid, int $vid, array $fields, ?string $token = NULL): bool {
+    $query = $this->database->update(self::TABLE)
       ->fields($fields)
+      // Only what came before this revision was withdrawn. There is nothing
+      // before the first one.
+      ->expression('withdrawn_vid', 'CASE WHEN withdrawn_vid >= :current THEN :previous ELSE withdrawn_vid END', [
+        ':current' => $vid,
+        ':previous' => $vid > 1 ? $vid - 1 : NULL,
+      ])
       ->condition('nid', $nid)
-      ->condition('vid', $vid, '<=')
-      ->execute();
+      ->condition('vid', $vid, '<=');
+    if ($token !== NULL) {
+      $query->condition('token', $token);
+    }
+    return (bool) $query->execute();
   }
 
   /**

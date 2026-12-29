@@ -15,12 +15,23 @@ final class DocumentPayload {
 
   /**
    * Whether the engine should have this revision.
+   *
+   * A reference to a deleted file does not count as a file. A file that cannot
+   * be read does: a fault of the disk is not a decision to withdraw.
    */
   public static function isSendable(NodeInterface $node): bool {
     return $node->hasField('field_document')
-      && !$node->get('field_document')->isEmpty()
+      && self::file($node) !== NULL
       && $node->isPublished()
       && $node->isDefaultRevision();
+  }
+
+  /**
+   * Returns the file of a document.
+   */
+  public static function file(NodeInterface $node): ?FileInterface {
+    $file = $node->get('field_document')->entity;
+    return $file instanceof FileInterface ? $file : NULL;
   }
 
   /**

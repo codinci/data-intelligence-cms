@@ -13,5 +13,6 @@ enum Phase: string {
   case Poll = 'poll';
   case Done = 'done';
   case Failed = 'failed';
+  case Remove = 'remove';
 
 }
