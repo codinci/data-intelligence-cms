@@ -47,7 +47,7 @@ final class Explanation {
       'text_box_moved' => new TranslatableMarkup('A text box was moved behind its paragraph.'),
       'merged_cells' => new TranslatableMarkup('A table has merged cells. The value is only in the first one.'),
       'nested_table' => new TranslatableMarkup('A table inside of another became plain text.'),
-      'hidden_text' => new TranslatableMarkup('Text that readers do not see was left out.'),
+      'hidden_text' => new TranslatableMarkup('Text that readers do not see was left out. If it is secret, replace the file: it still holds that text.'),
       'equations_omitted' => new TranslatableMarkup('Equations were left out.'),
       'fields_omitted' => new TranslatableMarkup('Fields without a stored result were left out.'),
       'symbols_unreadable' => new TranslatableMarkup('Characters of symbol fonts were left out.'),

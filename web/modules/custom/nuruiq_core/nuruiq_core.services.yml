@@ -4,3 +4,5 @@ services:
   Drupal\nuruiq_core\Processing\ProcessingStatusRepository: ~
   Drupal\nuruiq_core\ReferenceData\ReferenceDataSeeder: ~
   Drupal\nuruiq_core\ReviewedContent: ~
+  Drupal\nuruiq_core\EventSubscriber\DocumentContentSubscriber:
+    tags: [event_subscriber]
