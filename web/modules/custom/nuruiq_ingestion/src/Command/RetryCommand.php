@@ -14,7 +14,7 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Schedules documents for sending or removing again.
+ * Schedules documents for processing or removing again.
  */
 #[AsCommand(
   name: 'nuruiq:ingest:retry',

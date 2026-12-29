@@ -20,6 +20,8 @@ use Drupal\nuruiq_core\Processing\ProcessingStatusRepository;
 final class Outbox {
 
   private const string TABLE = 'nuruiq_outbox';
+  // What the last step told about the document.
+  private const array NO_OUTCOME = ['error_code' => NULL, 'error_detail' => NULL, 'warnings' => ''];
 
   public function __construct(
     private readonly Connection $database,
@@ -58,9 +60,8 @@ final class Outbox {
         'phase' => Phase::Send->value,
         'attempts' => 0,
         'next_attempt' => $this->time->getCurrentTime(),
-        'error_code' => NULL,
         'correlation_id' => $correlation_id,
-      ];
+      ] + self::NO_OUTCOME;
       $scheduled = $this->replaceOlder($nid, $vid, $fields, $token);
       if (!$scheduled && $token === NULL) {
         // The insert fails if a row exists: a newer one, or one that somebody
@@ -80,6 +81,8 @@ final class Outbox {
   /**
    * Schedules what is already in the outbox once more, without waiting.
    *
+   * The engine reads a document again that it has, even if that went well.
+   *
    * @return bool
    *   FALSE if the outbox does not know the document.
    */
@@ -91,19 +94,18 @@ final class Outbox {
           'token' => $this->newToken(),
           'attempts' => 0,
           'next_attempt' => $this->time->getCurrentTime(),
-          'error_code' => NULL,
-        ])
+        ] + self::NO_OUTCOME)
         // A removal stays a removal.
-        ->expression('phase', 'CASE WHEN phase = :remove THEN phase ELSE :send END', [
+        ->expression('phase', 'CASE WHEN phase = :remove THEN phase ELSE :again END', [
           ':remove' => Phase::Remove->value,
-          ':send' => Phase::Send->value,
+          ':again' => Phase::Reprocess->value,
         ])
         ->condition('nid', $nid)
         ->execute();
       if ($known) {
         // The update locked the row, so the revision cannot change now.
         $row = $this->database->select(self::TABLE, 'o')->fields('o', ['vid', 'phase'])->condition('nid', $nid)->execute()->fetchAssoc();
-        if ($row && $row['phase'] === Phase::Send->value) {
+        if ($row && $row['phase'] === Phase::Reprocess->value) {
           $this->status->set($nid, (int) $row['vid'], ProcessingStatus::Queued);
         }
       }
@@ -141,9 +143,8 @@ final class Outbox {
           'phase' => Phase::Remove->value,
           'attempts' => 0,
           'next_attempt' => $this->time->getCurrentTime(),
-          'error_code' => NULL,
           'correlation_id' => $correlation_id,
-        ])
+        ] + self::NO_OUTCOME)
         // The caller may hold an older copy than the one that was sent.
         ->expression('vid', 'CASE WHEN vid < :older THEN :newer ELSE vid END', [':older' => $vid, ':newer' => $vid])
         // The same again, because databases differ in whether "vid" has its new
@@ -177,8 +178,7 @@ final class Outbox {
         'token' => $this->newToken(),
         'withdrawn_vid' => NULL,
         'attempts' => 0,
-        'error_code' => NULL,
-      ])
+      ] + self::NO_OUTCOME)
       ->condition('nid', $item->nid)
       ->condition('token', $item->token)
       ->execute();
@@ -219,7 +219,7 @@ final class Outbox {
       ->fields('o', ['nid', 'uuid', 'vid', 'token', 'phase', 'attempts', 'correlation_id', 'withdrawn_vid']);
     $query->addExpression('CASE WHEN withdrawn_vid IS NULL THEN 1 ELSE 0 END', 'turn');
     $rows = $query
-      ->condition('phase', [Phase::Remove->value, Phase::Send->value, Phase::Poll->value], 'IN')
+      ->condition('phase', [Phase::Remove->value, Phase::Send->value, Phase::Reprocess->value, Phase::Poll->value], 'IN')
       ->condition('next_attempt', $this->time->getCurrentTime(), '<=')
       ->orderBy('turn')
       ->orderBy('next_attempt')
@@ -251,13 +251,46 @@ final class Outbox {
   }
 
   /**
+   * Counts documents that no longer exist here but still do in the engine.
+   *
+   * @return array{int, int}
+   *   How many there are, and how many of them met a problem.
+   */
+  public function deleted(): array {
+    $query = $this->database->select(self::TABLE, 'o');
+    $query->leftJoin('node', 'n', '[n].[nid] = [o].[nid]');
+    $query->isNull('n.nid');
+    $query->addExpression('COUNT(*)', 'waiting');
+    $query->addExpression('COUNT([o].[error_code])', 'stuck');
+    $row = $query->execute()->fetchAssoc();
+    return [(int) $row['waiting'], (int) $row['stuck']];
+  }
+
+  /**
    * Records the outcome of a step.
+   *
+   * @param \Drupal\nuruiq_ingestion\OutboxItem $item
+   *   The item, as it was before the step.
+   * @param \Drupal\nuruiq_ingestion\Phase $phase
+   *   What comes next.
+   * @param int $attempts
+   *   How often the next step was tried.
+   * @param int $delay
+   *   Seconds until the next step.
+   * @param \Drupal\nuruiq_core\Processing\ProcessingStatus|null $status
+   *   The new status, if it changed.
+   * @param string|null $error_code
+   *   What went wrong.
+   * @param string|null $error_detail
+   *   The same in words, from the engine.
+   * @param string[] $warnings
+   *   Codes of what a person should know about the result.
    *
    * @return bool
    *   FALSE if the item was replaced or scheduled again in the meantime. Then
    *   nothing is recorded.
    */
-  public function advance(OutboxItem $item, Phase $phase, int $attempts = 0, int $delay = 0, ?ProcessingStatus $status = NULL, ?string $error_code = NULL): bool {
+  public function advance(OutboxItem $item, Phase $phase, int $attempts = 0, int $delay = 0, ?ProcessingStatus $status = NULL, ?string $error_code = NULL, ?string $error_detail = NULL, array $warnings = []): bool {
     $transaction = $this->database->startTransaction();
     try {
       $updated = $this->database->update(self::TABLE)
@@ -267,6 +300,8 @@ final class Outbox {
           'attempts' => $attempts,
           'next_attempt' => $this->time->getCurrentTime() + $delay,
           'error_code' => $error_code === NULL ? NULL : substr($error_code, 0, 64),
+          'error_detail' => $error_detail,
+          'warnings' => implode(',', $warnings),
         ])
         ->condition('nid', $item->nid)
         ->condition('token', $item->token)

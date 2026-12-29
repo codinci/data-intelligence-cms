@@ -1,0 +1,3 @@
+process documents again:
+  title: 'Process documents again'
+  description: 'Have the engine read a published document once more. What it found before is replaced.'

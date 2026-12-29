@@ -40,7 +40,7 @@ function nuruiq_ingestion_schema(): array {
           'not null' => TRUE,
         ],
         'phase' => [
-          'description' => 'send, poll, done, failed or remove.',
+          'description' => 'send, reprocess, poll, done, failed or remove.',
           'type' => 'varchar_ascii',
           'length' => 16,
           'not null' => TRUE,
@@ -48,6 +48,14 @@ function nuruiq_ingestion_schema(): array {
         'attempts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
         'next_attempt' => ['type' => 'int', 'size' => 'big', 'not null' => TRUE],
         'error_code' => ['type' => 'varchar_ascii', 'length' => 64],
+        'error_detail' => ['type' => 'varchar', 'length' => 500],
+        'warnings' => [
+          'description' => 'Codes from the engine, separated by commas.',
+          'type' => 'varchar_ascii',
+          'length' => 4000,
+          'not null' => TRUE,
+          'default' => '',
+        ],
         'correlation_id' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
       ],
       'primary key' => ['nid'],
@@ -81,8 +89,29 @@ function nuruiq_ingestion_update_11001(): void {
   // The first version had no rows for deleted documents.
   $database->delete('nuruiq_outbox')->isNull('uuid')->execute();
   $schema->changeField('nuruiq_outbox', 'uuid', 'uuid', $uuid + ['not null' => TRUE]);
+  // The outbox writes these too.
+  nuruiq_ingestion_update_11002();
   $outbox = \Drupal::service(Outbox::class);
   foreach ($database->select('nuruiq_outbox', 'o')->fields('o', ['nid'])->execute()->fetchCol() as $nid) {
     $outbox->retry((int) $nid);
+  }
+}
+
+/**
+ * Makes room for what the engine says about errors and doubtful results.
+ */
+function nuruiq_ingestion_update_11002(): void {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->fieldExists('nuruiq_outbox', 'error_detail')) {
+    $schema->addField('nuruiq_outbox', 'error_detail', ['type' => 'varchar', 'length' => 500]);
+  }
+  if (!$schema->fieldExists('nuruiq_outbox', 'warnings')) {
+    $schema->addField('nuruiq_outbox', 'warnings', [
+      'description' => 'Codes from the engine, separated by commas.',
+      'type' => 'varchar_ascii',
+      'length' => 4000,
+      'not null' => TRUE,
+      'default' => '',
+    ]);
   }
 }

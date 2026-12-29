@@ -10,7 +10,7 @@ Start it through `data-intelligence-infrastructure`. It needs MariaDB and the va
 |---|---|
 | `config/sync` | Exported configuration, the source of truth for types, fields, roles and workflow |
 | `web/modules/custom/nuruiq_core` | Access grants, processing status, reference data, health check |
-| `web/modules/custom/nuruiq_ingestion` | Outbox, signed requests to the engine, retries |
+| `web/modules/custom/nuruiq_ingestion` | Outbox, signed requests to the engine, retries, and the page **Content → Processing** |
 | `scripts/init-site.sh` | Installs an empty database or updates an existing site |
 | `web/sites/default/settings.php` | Reads every environment-specific value from the environment |
 | `vendor`, `web/core` | Installed by Composer in the image; not in Git |
@@ -25,11 +25,13 @@ Draft → Editorial Review → Approved → Published → Archived → (restore)
 |---|---|
 | Researcher | Create, edit own content, submit for review |
 | Reviewer | Approve or request changes; cannot edit; sees restricted and unpublished content |
-| Editor | Edit everything, publish, archive, restore; cannot approve |
+| Editor | Edit everything, publish, archive, restore, process a document again; cannot approve |
 | Administrator | Everything |
 | Public | Read published public content |
 
 Changing anything published starts a new draft, which goes through review while the old version stays online. So does reverting to an old revision. The rule applies whenever a node is saved: whatever claims to be approved or published but was not reviewed becomes a draft.
+
+**Content → Processing** shows these three roles how far the engine is with each document that they may see, and why one failed or needs a review.
 
 ## Common tasks
 

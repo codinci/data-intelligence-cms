@@ -83,7 +83,11 @@ final class Dispatcher {
         $this->withdraw($item, $item->withdrawnVid);
         return;
       }
-      $item->phase === Phase::Send ? $this->send($item, $node) : $this->poll($item, $node);
+      match ($item->phase) {
+        Phase::Send => $this->send($item, $node),
+        Phase::Reprocess => $this->reprocess($item, $node),
+        default => $this->poll($item, $node),
+      };
     }
     catch (\Exception $exception) {
       // One broken document must not hold up the others.
@@ -119,6 +123,25 @@ final class Dispatcher {
     $response = $this->engine->register($this->payload->build($node, $file), $file->getFileUri(), $item->correlationId);
     if ($response->code === 200 || $response->code === 202) {
       $this->follow($item, $node, $response, 0);
+    }
+    elseif ($response->mayPass()) {
+      $this->retryOrFail($item, $response->errorCode());
+    }
+    else {
+      $this->fail($item, $response->errorCode());
+    }
+  }
+
+  /**
+   * Has the engine read a document again, or sends it if the engine lacks it.
+   */
+  private function reprocess(OutboxItem $item, NodeInterface $node): void {
+    $response = $this->engine->reprocess((string) $node->uuid(), $item->vid, $item->correlationId);
+    if ($response->code === 200 || $response->code === 202) {
+      $this->follow($item, $node, $response, 0);
+    }
+    elseif ($response->code === 404) {
+      $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
     }
     elseif ($response->mayPass()) {
       $this->retryOrFail($item, $response->errorCode());
@@ -170,8 +193,8 @@ final class Dispatcher {
       return;
     }
     match ($status) {
-      ProcessingStatus::Failed => $this->fail($item, is_string($response->data['error_code'] ?? NULL) ? $response->data['error_code'] : 'unknown'),
-      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => $this->outbox->advance($item, Phase::Done, status: $status),
+      ProcessingStatus::Failed => $this->fail($item, is_string($response->data['error_code'] ?? NULL) ? $response->data['error_code'] : 'unknown', $response->errorDetail()),
+      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => $this->outbox->advance($item, Phase::Done, status: $status, warnings: $response->warnings()),
       default => $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), $status),
     };
   }
@@ -209,8 +232,8 @@ final class Dispatcher {
   /**
    * Gives up until a person asks for a retry or publishes a new revision.
    */
-  private function fail(OutboxItem $item, string $error_code): void {
-    if (!$this->outbox->advance($item, Phase::Failed, $item->attempts, status: ProcessingStatus::Failed, error_code: $error_code)) {
+  private function fail(OutboxItem $item, string $error_code, ?string $error_detail = NULL): void {
+    if (!$this->outbox->advance($item, Phase::Failed, $item->attempts, status: ProcessingStatus::Failed, error_code: $error_code, error_detail: $error_detail)) {
       return;
     }
     $this->logger->error('Processing document @nid, revision @vid, failed: @code (@correlation_id)', [

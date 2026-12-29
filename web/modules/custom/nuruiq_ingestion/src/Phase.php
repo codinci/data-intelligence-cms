@@ -10,6 +10,8 @@ namespace Drupal\nuruiq_ingestion;
 enum Phase: string {
 
   case Send = 'send';
+  // The engine should have the document. If not, it is sent.
+  case Reprocess = 'reprocess';
   case Poll = 'poll';
   case Done = 'done';
   case Failed = 'failed';

@@ -1,0 +1,5 @@
+nuruiq_ingestion.documents:
+  route_name: nuruiq_ingestion.documents
+  base_route: system.admin_content
+  title: 'Processing'
+  weight: 5

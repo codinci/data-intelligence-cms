@@ -68,6 +68,13 @@ final class EngineClient {
   }
 
   /**
+   * Asks to read a document again that the engine has.
+   */
+  public function reprocess(string $uuid, int $vid, string $correlation_id): EngineResponse {
+    return $this->request('POST', "/v1/documents/$uuid/revisions/$vid/reprocess", $correlation_id, Utils::streamFor(''));
+  }
+
+  /**
    * Asks for the state of a document.
    */
   public function status(string $uuid, string $correlation_id): EngineResponse {

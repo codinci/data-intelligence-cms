@@ -1,0 +1,16 @@
+nuruiq_ingestion.documents:
+  path: '/admin/content/documents'
+  defaults:
+    _controller: '\Drupal\nuruiq_ingestion\Controller\DocumentsController'
+    _title: 'Document processing'
+  requirements:
+    _permission: 'view document processing status'
+nuruiq_ingestion.process_again:
+  path: '/admin/content/documents/{node}/process'
+  defaults:
+    _form: '\Drupal\nuruiq_ingestion\Form\ProcessAgainForm'
+  requirements:
+    _permission: 'process documents again'
+    _entity_access: 'node.view'
+    _custom_access: '\Drupal\nuruiq_ingestion\Form\ProcessAgainForm::access'
+    node: \d+
