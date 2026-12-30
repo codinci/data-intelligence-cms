@@ -21,8 +21,8 @@ final class Dispatcher {
 
   private const int MAX_SEND_ATTEMPTS = 10;
   private const string LOCK = 'nuruiq_ingestion.dispatcher';
-  // Longer than one request may take, including its timeouts.
-  private const float LOCK_SECONDS = 120.0;
+  // Longer than two requests may take, including their timeouts.
+  private const float LOCK_SECONDS = 150.0;
 
   public function __construct(
     private readonly Outbox $outbox,
@@ -119,8 +119,7 @@ final class Dispatcher {
    * Sends a document.
    */
   private function send(OutboxItem $item, NodeInterface $node): void {
-    $file = DocumentPayload::file($node) ?? throw new \LogicException('Sendable documents have a file.');
-    $response = $this->engine->register($this->payload->build($node, $file), $file->getFileUri(), $item->correlationId);
+    $response = $this->register($item, $node);
     if ($response->code === 200 || $response->code === 202) {
       $this->follow($item, $node, $response, 0);
     }
@@ -133,15 +132,32 @@ final class Dispatcher {
   }
 
   /**
-   * Has the engine read a document again, or sends it if the engine lacks it.
+   * Gives a document and its file to the engine.
+   */
+  private function register(OutboxItem $item, NodeInterface $node): EngineResponse {
+    $file = DocumentPayload::file($node) ?? throw new \LogicException('Sendable documents have a file.');
+    return $this->engine->register($this->payload->build($node, $file), $file->getFileUri(), $item->correlationId);
+  }
+
+  /**
+   * Has the engine read a document again.
+   *
+   * If the engine lacks the document or its file, it gets both. A document that
+   * it knew is not read then, so the question stays open.
    */
   private function reprocess(OutboxItem $item, NodeInterface $node): void {
     $response = $this->engine->reprocess((string) $node->uuid(), $item->vid, $item->correlationId);
+    if ($response->errorCode() === 'unknown_document') {
+      $response = $this->register($item, $node);
+      if ($response->code === 200) {
+        $item->attempts + 1 < self::MAX_SEND_ATTEMPTS
+          ? $this->outbox->advance($item, Phase::Reprocess, $item->attempts + 1)
+          : $this->fail($item, 'unknown_document');
+        return;
+      }
+    }
     if ($response->code === 200 || $response->code === 202) {
       $this->follow($item, $node, $response, 0);
-    }
-    elseif ($response->errorCode() === 'unknown_document') {
-      $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
     }
     elseif ($response->mayPass()) {
       $this->retryOrFail($item, $response->errorCode());

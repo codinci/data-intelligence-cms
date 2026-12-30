@@ -130,6 +130,13 @@ final class IngestionTest extends ExportedConfigTestBase {
   }
 
   /**
+   * Queues the answer of an engine that lacks a document or its file.
+   */
+  private function answerUnknown(): void {
+    $this->engine->append(new Response(404, [], Json::encode(['type' => 'urn:nuruiq:problem:unknown_document'])));
+  }
+
+  /**
    * Asserts the recorded status of a document.
    */
   private function assertStatus(string $expected, NodeInterface $node): void {
@@ -527,11 +534,12 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->container->get('class_resolver')->getInstanceFromDefinition(RetryCommand::class)(new NullOutput());
     $this->assertStatus('queued', $node);
     // The engine never got it.
-    $this->engine->append(new Response(404, [], Json::encode(['type' => 'urn:nuruiq:problem:unknown_document'])));
+    $this->answerUnknown();
+    $this->answer($node, 'queued', 202);
     $this->dispatch();
     $this->assertStatus('queued', $node);
     $this->answer($node, 'completed');
-    $this->dispatch();
+    $this->dispatch(10);
     $this->assertStatus('completed', $node);
     $this->assertStringEndsWith('/v1/documents', (string) $this->request(11)->getUri());
   }
@@ -565,6 +573,38 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->dispatch(10);
     $this->assertStatus('needs_review', $node);
     $this->assertSame(['done', NULL, NULL, 'shifted_text,hidden_text'], $outcome());
+  }
+
+  /**
+   * An engine that lost the file gets it, and is asked again to read it.
+   */
+  public function testLostFile(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    // The old result is no answer.
+    $this->answerUnknown();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $this->assertStatus('queued', $node);
+    $this->answer($node, 'queued', 202);
+    $this->dispatch();
+    $this->answer($node, 'needs_review');
+    $this->dispatch(10);
+    $this->assertStatus('needs_review', $node);
+    $paths = array_map(static fn (array $sent): string => basename($sent['request']->getUri()->getPath()), $this->sent);
+    $this->assertSame(['documents', 'reprocess', 'documents', 'reprocess', 'status'], $paths);
+
+    // It does not go on for ever.
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    for ($i = 0; $i < 10; $i++) {
+      $this->answerUnknown();
+      $this->answer($node, 'completed');
+      $this->assertSame(1, $this->dispatch());
+    }
+    $this->assertStatus('failed', $node);
+    $this->assertSame(0, $this->dispatch(86400));
   }
 
   /**
