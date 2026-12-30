@@ -140,14 +140,15 @@ final class Dispatcher {
     if ($response->code === 200 || $response->code === 202) {
       $this->follow($item, $node, $response, 0);
     }
-    elseif ($response->code === 404) {
+    elseif ($response->errorCode() === 'unknown_document') {
       $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
     }
     elseif ($response->mayPass()) {
       $this->retryOrFail($item, $response->errorCode());
     }
     else {
-      $this->fail($item, $response->errorCode());
+      // Sending it would change nothing: the engine returns the old result.
+      $this->fail($item, $response->code === 404 ? 'engine_outdated' : $response->errorCode());
     }
   }
 

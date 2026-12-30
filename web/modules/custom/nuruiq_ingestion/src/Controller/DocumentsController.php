@@ -47,8 +47,13 @@ final class DocumentsController extends ControllerBase {
 
   /**
    * Tells about deleted documents, which have no row of their own.
+   *
+   * Only those who can do something. For others, some may have been restricted.
    */
   private function removals(): array {
+    if (!$this->currentUser()->hasPermission('process documents again')) {
+      return [];
+    }
     [$waiting, $stuck] = $this->outbox->deleted();
     if (!$waiting) {
       return [];

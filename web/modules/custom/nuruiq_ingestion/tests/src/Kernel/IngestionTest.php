@@ -527,7 +527,7 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->container->get('class_resolver')->getInstanceFromDefinition(RetryCommand::class)(new NullOutput());
     $this->assertStatus('queued', $node);
     // The engine never got it.
-    $this->engine->append(new Response(404));
+    $this->engine->append(new Response(404, [], Json::encode(['type' => 'urn:nuruiq:problem:unknown_document'])));
     $this->dispatch();
     $this->assertStatus('queued', $node);
     $this->answer($node, 'completed');
@@ -565,6 +565,21 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->dispatch(10);
     $this->assertStatus('needs_review', $node);
     $this->assertSame(['done', NULL, NULL, 'shifted_text,hidden_text'], $outcome());
+  }
+
+  /**
+   * An engine without that function does not count as one without the document.
+   */
+  public function testOutdatedEngine(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->engine->append(new Response(404, [], '{"detail":"Not Found"}'));
+    $this->dispatch();
+    $this->assertStatus('failed', $node);
+    $this->assertSame('engine_outdated', $this->container->get('database')->query('SELECT error_code FROM {nuruiq_outbox}')->fetchField());
+    $this->assertSame(0, $this->dispatch(86400));
   }
 
   /**

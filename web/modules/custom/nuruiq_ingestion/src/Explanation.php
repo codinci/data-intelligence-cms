@@ -28,6 +28,7 @@ final class Explanation {
       'timeout' => new TranslatableMarkup('Reading the file took too long.'),
       'internal_error', 'worker_lost', 'unknown' => new TranslatableMarkup('Reading the file failed. Process it again.'),
       'unreachable' => new TranslatableMarkup('The engine did not answer.'),
+      'engine_outdated' => new TranslatableMarkup('The engine is older than this site and cannot process a document again. An administrator has to update it.'),
       'dispatch_error' => new TranslatableMarkup('The document could not be sent. The log tells why.'),
       default => new TranslatableMarkup('Something unexpected went wrong. Tell an administrator: @code', ['@code' => $code]),
     };

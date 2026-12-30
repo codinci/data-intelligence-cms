@@ -158,6 +158,7 @@ final class DocumentsPageTest extends ExportedConfigTestBase {
     $page = $this->page('editor');
     $this->assertStringContainsString('One deleted document still has to be removed', $page);
     $this->assertStringNotContainsString('met a problem', $page);
+    $this->assertStringNotContainsString('removed from the engine', $this->page('researcher'));
     $outbox = $this->container->get(Outbox::class);
     $outbox->advance($outbox->due(1)[0], Phase::Remove, error_code: 'unreachable');
     $page = $this->page('editor');
