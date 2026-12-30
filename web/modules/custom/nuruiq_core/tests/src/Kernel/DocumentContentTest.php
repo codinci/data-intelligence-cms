@@ -65,6 +65,8 @@ final class DocumentContentTest extends ExportedConfigTestBase {
     yield 'Excel as CSV' => ['a.csv', self::office(self::EXCEL), 'not a CSV file'];
     yield 'picture as CSV' => ['a.csv', "\x89PNG\r\n\x1A\n\x00\x00\x00\rIHDR", 'not a CSV file'];
     yield 'PDF after something else as CSV' => ['a.csv', "\n\n%PDF-1.7\n", 'not a CSV file'];
+    yield 'PDF after a mark as CSV' => ['a.csv', "\xEF\xBB\xBF%PDF-1.7\n", 'not a CSV file'];
+    yield 'CSV after a mark' => ['a.csv', "\xEF\xBB\xBFa,b\n", NULL];
     yield 'nothing' => ['a.csv', '', 'empty'];
   }
 

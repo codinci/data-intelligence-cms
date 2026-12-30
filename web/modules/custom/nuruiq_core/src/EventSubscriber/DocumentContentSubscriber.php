@@ -89,7 +89,7 @@ final class DocumentContentSubscriber implements EventSubscriberInterface {
    */
   private function checkCsv(string $start): ?TranslatableMarkup {
     $is_text = preg_match('/^(\xFF\xFE|\xFE\xFF)/', $start) || !str_contains($start, "\0");
-    return $is_text && !preg_match('/^(\s*%PDF-|' . self::ZIP . '|' . self::OLD_OFFICE . ')/', $start)
+    return $is_text && !preg_match('/^((\xEF\xBB\xBF)?\s*%PDF-|' . self::ZIP . '|' . self::OLD_OFFICE . ')/', $start)
       ? NULL
       : new TranslatableMarkup('This is not a CSV file, although its name ends with .csv. Export the table as CSV.');
   }
