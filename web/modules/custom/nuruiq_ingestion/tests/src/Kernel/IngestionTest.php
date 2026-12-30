@@ -130,6 +130,13 @@ final class IngestionTest extends ExportedConfigTestBase {
   }
 
   /**
+   * Queues the answer of an engine that lacks a document or its file.
+   */
+  private function answerUnknown(): void {
+    $this->engine->append(new Response(404, [], Json::encode(['type' => 'urn:nuruiq:problem:unknown_document'])));
+  }
+
+  /**
    * Asserts the recorded status of a document.
    */
   private function assertStatus(string $expected, NodeInterface $node): void {
@@ -449,6 +456,8 @@ final class IngestionTest extends ExportedConfigTestBase {
     $database = $this->container->get('database');
     $database->schema()->dropField('nuruiq_outbox', 'uuid');
     $database->schema()->dropField('nuruiq_outbox', 'withdrawn_vid');
+    $database->schema()->dropField('nuruiq_outbox', 'error_detail');
+    $database->schema()->dropField('nuruiq_outbox', 'warnings');
     if ($interrupted) {
       $database->schema()->addField('nuruiq_outbox', 'uuid', ['type' => 'varchar_ascii', 'length' => 128]);
     }
@@ -456,8 +465,10 @@ final class IngestionTest extends ExportedConfigTestBase {
     nuruiq_ingestion_update_11001();
     // Drupal repeats an update that was interrupted.
     nuruiq_ingestion_update_11001();
+    nuruiq_ingestion_update_11002();
     $due = $this->container->get(Outbox::class)->due(1);
-    $this->assertSame([$node->uuid(), Phase::Send], [$due[0]->uuid, $due[0]->phase]);
+    // The engine has nothing left, so it will ask for the file.
+    $this->assertSame([$node->uuid(), Phase::Reprocess], [$due[0]->uuid, $due[0]->phase]);
     $this->assertStatus('queued', $node);
     $this->expectException(IntegrityConstraintViolationException::class);
     $database->update('nuruiq_outbox')->fields(['uuid' => NULL])->execute();
@@ -522,9 +533,93 @@ final class IngestionTest extends ExportedConfigTestBase {
 
     $this->container->get('class_resolver')->getInstanceFromDefinition(RetryCommand::class)(new NullOutput());
     $this->assertStatus('queued', $node);
+    // The engine never got it.
+    $this->answerUnknown();
+    $this->answer($node, 'queued', 202);
+    $this->dispatch();
+    $this->assertStatus('queued', $node);
+    $this->answer($node, 'completed');
+    $this->dispatch(10);
+    $this->assertStatus('completed', $node);
+    $this->assertStringEndsWith('/v1/documents', (string) $this->request(11)->getUri());
+  }
+
+  /**
+   * A document that the engine has is read again without sending the file.
+   */
+  public function testProcessesAgain(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'failed', 200, [
+      'error_code' => 'malformed_file',
+      'error_detail' => 'Record 7: too long.',
+      'warnings' => [],
+    ]);
+    $this->dispatch();
+    $outcome = fn (): array => array_values((array) $this->container->get('database')
+      ->query('SELECT phase, error_code, error_detail, warnings FROM {nuruiq_outbox}')->fetchAssoc());
+    $this->assertSame(['failed', 'malformed_file', 'Record 7: too long.', ''], $outcome());
+
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->assertSame(['reprocess', NULL, NULL, ''], $outcome());
+    $this->answer($node, 'queued', 202);
+    $this->dispatch();
+    $request = $this->request(1);
+    $path = '/v1/documents/' . $node->uuid() . '/revisions/' . $node->getRevisionId() . '/reprocess';
+    $this->assertSame("POST http://engine.test:8000$path", $request->getMethod() . ' ' . $request->getUri());
+    $this->assertSame('', (string) $request->getBody());
+    // Only codes are stored, and each one once.
+    $warnings = ['shifted_text', 'x,<b>', 7, 'shifted_text', 'hidden_text'];
+    $this->answer($node, 'needs_review', 200, ['warnings' => $warnings]);
+    $this->dispatch(10);
+    $this->assertStatus('needs_review', $node);
+    $this->assertSame(['done', NULL, NULL, 'shifted_text,hidden_text'], $outcome());
+  }
+
+  /**
+   * An engine that lost the file gets it, and is asked again to read it.
+   */
+  public function testLostFile(): void {
+    $node = $this->createDocument();
     $this->answer($node, 'completed');
     $this->dispatch();
-    $this->assertStatus('completed', $node);
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    // The old result is no answer.
+    $this->answerUnknown();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $this->assertStatus('queued', $node);
+    $this->answer($node, 'queued', 202);
+    $this->dispatch();
+    $this->answer($node, 'needs_review');
+    $this->dispatch(10);
+    $this->assertStatus('needs_review', $node);
+    $paths = array_map(static fn (array $sent): string => basename($sent['request']->getUri()->getPath()), $this->sent);
+    $this->assertSame(['documents', 'reprocess', 'documents', 'reprocess', 'status'], $paths);
+
+    // It does not go on for ever.
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    for ($i = 0; $i < 10; $i++) {
+      $this->answerUnknown();
+      $this->answer($node, 'completed');
+      $this->assertSame(1, $this->dispatch());
+    }
+    $this->assertStatus('failed', $node);
+    $this->assertSame(0, $this->dispatch(86400));
+  }
+
+  /**
+   * An engine without that function does not count as one without the document.
+   */
+  public function testOutdatedEngine(): void {
+    $node = $this->createDocument();
+    $this->answer($node, 'completed');
+    $this->dispatch();
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->engine->append(new Response(404, [], '{"detail":"Not Found"}'));
+    $this->dispatch();
+    $this->assertStatus('failed', $node);
+    $this->assertSame('engine_outdated', $this->container->get('database')->query('SELECT error_code FROM {nuruiq_outbox}')->fetchField());
+    $this->assertSame(0, $this->dispatch(86400));
   }
 
   /**
@@ -661,7 +756,7 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->assertSame((int) $node->getRevisionId(), $outbox->due(1)[0]->vid);
     // An outdated removal does not remove it either.
     $outbox->withdraw($nid, $old, 'late-request', token: $token);
-    $this->assertSame(Phase::Send, $outbox->due(1)[0]->phase);
+    $this->assertSame(Phase::Reprocess, $outbox->due(1)[0]->phase);
   }
 
   /**

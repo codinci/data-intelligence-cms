@@ -1,0 +1,5 @@
+nuruiq_ingestion.documents:
+  title: 'Document processing'
+  description: 'See which documents the engine has read, and where it needs help.'
+  parent: system.admin_content
+  route_name: nuruiq_ingestion.documents

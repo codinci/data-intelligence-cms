@@ -21,8 +21,8 @@ final class Dispatcher {
 
   private const int MAX_SEND_ATTEMPTS = 10;
   private const string LOCK = 'nuruiq_ingestion.dispatcher';
-  // Longer than one request may take, including its timeouts.
-  private const float LOCK_SECONDS = 120.0;
+  // Longer than two requests may take, including their timeouts.
+  private const float LOCK_SECONDS = 150.0;
 
   public function __construct(
     private readonly Outbox $outbox,
@@ -83,7 +83,11 @@ final class Dispatcher {
         $this->withdraw($item, $item->withdrawnVid);
         return;
       }
-      $item->phase === Phase::Send ? $this->send($item, $node) : $this->poll($item, $node);
+      match ($item->phase) {
+        Phase::Send => $this->send($item, $node),
+        Phase::Reprocess => $this->reprocess($item, $node),
+        default => $this->poll($item, $node),
+      };
     }
     catch (\Exception $exception) {
       // One broken document must not hold up the others.
@@ -115,8 +119,7 @@ final class Dispatcher {
    * Sends a document.
    */
   private function send(OutboxItem $item, NodeInterface $node): void {
-    $file = DocumentPayload::file($node) ?? throw new \LogicException('Sendable documents have a file.');
-    $response = $this->engine->register($this->payload->build($node, $file), $file->getFileUri(), $item->correlationId);
+    $response = $this->register($item, $node);
     if ($response->code === 200 || $response->code === 202) {
       $this->follow($item, $node, $response, 0);
     }
@@ -125,6 +128,43 @@ final class Dispatcher {
     }
     else {
       $this->fail($item, $response->errorCode());
+    }
+  }
+
+  /**
+   * Gives a document and its file to the engine.
+   */
+  private function register(OutboxItem $item, NodeInterface $node): EngineResponse {
+    $file = DocumentPayload::file($node) ?? throw new \LogicException('Sendable documents have a file.');
+    return $this->engine->register($this->payload->build($node, $file), $file->getFileUri(), $item->correlationId);
+  }
+
+  /**
+   * Has the engine read a document again.
+   *
+   * If the engine lacks the document or its file, it gets both. A document that
+   * it knew is not read then, so the question stays open.
+   */
+  private function reprocess(OutboxItem $item, NodeInterface $node): void {
+    $response = $this->engine->reprocess((string) $node->uuid(), $item->vid, $item->correlationId);
+    if ($response->errorCode() === 'unknown_document') {
+      $response = $this->register($item, $node);
+      if ($response->code === 200) {
+        $item->attempts + 1 < self::MAX_SEND_ATTEMPTS
+          ? $this->outbox->advance($item, Phase::Reprocess, $item->attempts + 1)
+          : $this->fail($item, 'unknown_document');
+        return;
+      }
+    }
+    if ($response->code === 200 || $response->code === 202) {
+      $this->follow($item, $node, $response, 0);
+    }
+    elseif ($response->mayPass()) {
+      $this->retryOrFail($item, $response->errorCode());
+    }
+    else {
+      // Sending it would change nothing: the engine returns the old result.
+      $this->fail($item, $response->code === 404 ? 'engine_outdated' : $response->errorCode());
     }
   }
 
@@ -170,8 +210,8 @@ final class Dispatcher {
       return;
     }
     match ($status) {
-      ProcessingStatus::Failed => $this->fail($item, is_string($response->data['error_code'] ?? NULL) ? $response->data['error_code'] : 'unknown'),
-      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => $this->outbox->advance($item, Phase::Done, status: $status),
+      ProcessingStatus::Failed => $this->fail($item, is_string($response->data['error_code'] ?? NULL) ? $response->data['error_code'] : 'unknown', $response->errorDetail()),
+      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => $this->outbox->advance($item, Phase::Done, status: $status, warnings: $response->warnings()),
       default => $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), $status),
     };
   }
@@ -209,8 +249,8 @@ final class Dispatcher {
   /**
    * Gives up until a person asks for a retry or publishes a new revision.
    */
-  private function fail(OutboxItem $item, string $error_code): void {
-    if (!$this->outbox->advance($item, Phase::Failed, $item->attempts, status: ProcessingStatus::Failed, error_code: $error_code)) {
+  private function fail(OutboxItem $item, string $error_code, ?string $error_detail = NULL): void {
+    if (!$this->outbox->advance($item, Phase::Failed, $item->attempts, status: ProcessingStatus::Failed, error_code: $error_code, error_detail: $error_detail)) {
       return;
     }
     $this->logger->error('Processing document @nid, revision @vid, failed: @code (@correlation_id)', [

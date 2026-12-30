@@ -19,6 +19,7 @@ dependencies:
     - navigation
     - node
     - nuruiq_core
+    - nuruiq_ingestion
     - system
     - taxonomy
 id: editor
@@ -46,6 +47,7 @@ permissions:
   - 'edit any research_report content'
   - 'edit terms in region'
   - 'edit terms in research_topic'
+  - 'process documents again'
   - 'revert all revisions'
   - 'use editorial transition archive'
   - 'use editorial transition create_new_draft'

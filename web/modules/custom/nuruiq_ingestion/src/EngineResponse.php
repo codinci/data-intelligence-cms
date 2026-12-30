@@ -42,4 +42,24 @@ final readonly class EngineResponse {
       : 'http_' . $this->code;
   }
 
+  /**
+   * Returns what the engine says about an error, for people.
+   */
+  public function errorDetail(): ?string {
+    $detail = $this->data['error_detail'] ?? NULL;
+    return is_string($detail) && $detail !== '' ? mb_substr($detail, 0, 500) : NULL;
+  }
+
+  /**
+   * Returns the codes of the warnings.
+   *
+   * @return string[]
+   *   The codes.
+   */
+  public function warnings(): array {
+    $warnings = is_array($this->data['warnings'] ?? NULL) ? $this->data['warnings'] : [];
+    $known = array_filter($warnings, static fn (mixed $code): bool => is_string($code) && preg_match('/^[a-z_]{1,64}$/D', $code));
+    return array_slice(array_values(array_unique($known)), 0, 50);
+  }
+
 }

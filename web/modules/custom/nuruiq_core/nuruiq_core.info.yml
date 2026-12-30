@@ -7,4 +7,5 @@ dependencies:
   - drupal:content_moderation
   - drupal:file
   - drupal:node
+  - drupal:options
   - drupal:taxonomy

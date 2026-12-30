@@ -14,6 +14,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\node\NodeInterface;
 use Drupal\nuruiq_core\Access\DocumentGrants;
+use Drupal\nuruiq_core\Processing\ProcessingStatus;
 use Drupal\nuruiq_core\Processing\ProcessingStatusItemList;
 use Drupal\nuruiq_core\Processing\ProcessingStatusRepository;
 
@@ -51,9 +52,10 @@ final class NuruiqCoreHooks {
       return [];
     }
     return [
-      'processing_status' => BaseFieldDefinition::create('string')
+      'processing_status' => BaseFieldDefinition::create('list_string')
         ->setLabel(new TranslatableMarkup('Processing status'))
         ->setDescription(new TranslatableMarkup('Set by the ingestion pipeline, never by editors.'))
+        ->setSetting('allowed_values', ProcessingStatus::labels())
         ->setComputed(TRUE)
         ->setReadOnly(TRUE)
         ->setClass(ProcessingStatusItemList::class)
