@@ -21,15 +21,18 @@ final class DocumentContentTest extends ExportedConfigTestBase {
 
   private const string WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
   private const string EXCEL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
+  private const string EXCEL_MACROS = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml';
+  private const string SLIDES_MACROS = 'application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml';
 
   /**
    * Returns an Office file with one part of a type.
    */
-  private static function office(string $type): string {
+  private static function office(string $type, string $encoding = 'UTF-8'): string {
     $path = (string) tempnam(sys_get_temp_dir(), 'office');
     $archive = new \ZipArchive();
     $archive->open($path, \ZipArchive::OVERWRITE);
-    $archive->addFromString('[Content_Types].xml', "<Types><Override PartName=\"/main.xml\" ContentType=\"$type\"/></Types>");
+    $types = "<Types><Override PartName=\"/main.xml\" ContentType=\"$type\"/></Types>";
+    $archive->addFromString('[Content_Types].xml', (string) mb_convert_encoding($types, $encoding, 'UTF-8'));
     $archive->close();
     $content = (string) file_get_contents($path);
     unlink($path);
@@ -44,16 +47,24 @@ final class DocumentContentTest extends ExportedConfigTestBase {
     yield 'PDF' => ['a.pdf', "%PDF-1.7\n", NULL];
     yield 'PDF after something else' => ['a.PDF', "\n\n%PDF-1.7\n", NULL];
     yield 'Word' => ['a.docx', $word, NULL];
+    yield 'Word with macros' => ['a.docx', self::office('application/vnd.ms-word.document.macroEnabled.main+xml'), NULL];
+    yield 'Word with a list in UTF-16' => ['a.docx', self::office(self::WORD, 'UTF-16LE'), NULL];
     yield 'CSV' => ['a.csv', "a,b\n1,2\n", NULL];
+    yield 'CSV in Windows-1252' => ['a.csv', "Universit\xE9,\x801\n", NULL];
     yield 'CSV in UTF-16' => ['a.csv', "\xFF\xFEa\x00,\x00b\x00", NULL];
     yield 'other fields may have other files' => ['a.png', 'anything', NULL];
     yield 'program as PDF' => ['a.pdf', "MZ\x90\x00", 'not a PDF file'];
     yield 'page as PDF' => ['a.pdf', '<html><script>alert(1)</script></html>', 'not a PDF file'];
     yield 'PDF as Word' => ['a.docx', "%PDF-1.7\n", 'not a Word file'];
     yield 'Excel as Word' => ['a.docx', self::office(self::EXCEL), 'not a Word file'];
+    yield 'Excel with macros as Word' => ['a.docx', self::office(self::EXCEL_MACROS), 'not a Word file'];
+    yield 'PowerPoint with macros as Word' => ['a.docx', self::office(self::SLIDES_MACROS), 'not a Word file'];
+    yield 'other archive as Word' => ['a.docx', self::office('text/plain'), 'not a Word file'];
     yield 'cut off Word' => ['a.docx', substr($word, 0, 60), 'not a Word file'];
     yield 'old Word' => ['a.docx', "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 'password'];
     yield 'Excel as CSV' => ['a.csv', self::office(self::EXCEL), 'not a CSV file'];
+    yield 'picture as CSV' => ['a.csv', "\x89PNG\r\n\x1A\n\x00\x00\x00\rIHDR", 'not a CSV file'];
+    yield 'PDF after something else as CSV' => ['a.csv', "\n\n%PDF-1.7\n", 'not a CSV file'];
     yield 'nothing' => ['a.csv', '', 'empty'];
   }
 

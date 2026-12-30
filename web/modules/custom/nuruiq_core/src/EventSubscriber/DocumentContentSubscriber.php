@@ -75,24 +75,23 @@ final class DocumentContentSubscriber implements EventSubscriberInterface {
     $path = $this->fileSystem->realpath($uri);
     $types = $path && $archive->open($path, \ZipArchive::RDONLY) === TRUE
       // Never more than this, whatever the archive says about its size.
-      ? (string) $archive->getFromName('[Content_Types].xml', 1_000_000)
+      ? (string) $archive->getFromName('[Content_Types].xml', 1_000_000, \ZipArchive::FL_NOCASE)
       : '';
-    // Excel and PowerPoint use the same kind of archive.
-    return $types !== '' && !preg_match('/(spreadsheetml|presentationml)\.[a-z]+\.main\+xml/i', $types)
+    // Excel and PowerPoint use the same kind of archive. The list may be in
+    // UTF-16.
+    return preg_match('/(wordprocessingml|ms-word)\.(document|template)(\.macroEnabled)?\.main\+xml/i', str_replace("\0", '', $types))
       ? NULL
       : new TranslatableMarkup('This is not a Word file, although its name ends with .docx.');
   }
 
   /**
-   * Checks that a table is not one of the other formats.
+   * Checks that a table is text. Only UTF-16 has zero bytes, after a mark.
    */
   private function checkCsv(string $start): ?TranslatableMarkup {
-    foreach (['%PDF-', self::ZIP, self::OLD_OFFICE] as $other) {
-      if (str_starts_with($start, $other)) {
-        return new TranslatableMarkup('This is not a CSV file, although its name ends with .csv. Export the table as CSV.');
-      }
-    }
-    return NULL;
+    $is_text = preg_match('/^(\xFF\xFE|\xFE\xFF)/', $start) || !str_contains($start, "\0");
+    return $is_text && !preg_match('/^(\s*%PDF-|' . self::ZIP . '|' . self::OLD_OFFICE . ')/', $start)
+      ? NULL
+      : new TranslatableMarkup('This is not a CSV file, although its name ends with .csv. Export the table as CSV.');
   }
 
 }
