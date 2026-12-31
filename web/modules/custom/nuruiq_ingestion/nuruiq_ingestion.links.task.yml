@@ -3,3 +3,8 @@ nuruiq_ingestion.documents:
   base_route: system.admin_content
   title: 'Processing'
   weight: 5
+nuruiq_ingestion.figures:
+  route_name: nuruiq_ingestion.figures
+  base_route: entity.node.canonical
+  title: 'Figures'
+  weight: 25

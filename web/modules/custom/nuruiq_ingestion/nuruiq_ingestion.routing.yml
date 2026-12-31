@@ -14,3 +14,15 @@ nuruiq_ingestion.process_again:
     _entity_access: 'node.view'
     _custom_access: '\Drupal\nuruiq_ingestion\Form\ProcessAgainForm::access'
     node: \d+
+nuruiq_ingestion.figures:
+  path: '/node/{node}/figures'
+  defaults:
+    _form: '\Drupal\nuruiq_ingestion\Form\FiguresForm'
+    _title_callback: '\Drupal\nuruiq_ingestion\Form\FiguresForm::title'
+  requirements:
+    _permission: 'view document processing status'
+    _entity_access: 'node.view'
+    _custom_access: '\Drupal\nuruiq_ingestion\Form\FiguresForm::access'
+    node: \d+
+  options:
+    _admin_route: TRUE

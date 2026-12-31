@@ -35,6 +35,52 @@ final class Explanation {
   }
 
   /**
+   * Whether a warning belongs on the page with the figures.
+   */
+  public static function isAboutFigures(string $code): bool {
+    return in_array($code, [
+      'figures_incomplete',
+      'figures_truncated',
+      'figures_unavailable',
+      'domain_unsupported',
+      'decisions_lost',
+    ], TRUE);
+  }
+
+  /**
+   * Explains why the engine is not certain about a figure.
+   */
+  public static function doubt(string $code): TranslatableMarkup {
+    return match ($code) {
+      'doubtful_text' => new TranslatableMarkup('The text of the document may be wrong.'),
+      'period_missing' => new TranslatableMarkup('The document does not say for which period, at least not nearby.'),
+      'place_missing' => new TranslatableMarkup('The document does not say for which place, at least not nearby.'),
+      'place_unknown' => new TranslatableMarkup('The place is not in our list. It may be a part of a country.'),
+      'out_of_range' => new TranslatableMarkup('The value is unusually high or low.'),
+      'bound' => new TranslatableMarkup('The value is a limit, as in "more than".'),
+      'several_measures' => new TranslatableMarkup('It could be another measure.'),
+      'several_periods' => new TranslatableMarkup('Several periods are named.'),
+      'several_places' => new TranslatableMarkup('Several places are named.'),
+      'several_values' => new TranslatableMarkup('The same sentence or table has another value for this.'),
+      'in_future' => new TranslatableMarkup('The period is after the publication.'),
+      'part_in_title', 'part_in_sentence' => new TranslatableMarkup('It may be only a part, or a target.'),
+      'sentence_not_understood' => new TranslatableMarkup('The sentence has words that can change the meaning.'),
+      'title_not_understood' => new TranslatableMarkup('The title of the table has words that can change the meaning.'),
+      'measure_from_context' => new TranslatableMarkup('What was measured is from the sentence before.'),
+      'period_from_context' => new TranslatableMarkup('The period is from the sentence before.'),
+      'place_from_context' => new TranslatableMarkup('The place is from the sentence before.'),
+      'place_from_document' => new TranslatableMarkup('The place is the country of the document.'),
+      'split_year' => new TranslatableMarkup('The year does not start in January.'),
+      'label_not_understood' => new TranslatableMarkup('A label of the table has words that can change the meaning.'),
+      'decimal_comma' => new TranslatableMarkup('The comma can separate thousands or decimals.'),
+      'note_not_understood' => new TranslatableMarkup('A note or another column can change the meaning.'),
+      'marked_value' => new TranslatableMarkup('It has a mark that points to a note.'),
+      'approximate' => new TranslatableMarkup('The value is approximate.'),
+      default => new TranslatableMarkup('Something else to check: @code', ['@code' => $code]),
+    };
+  }
+
+  /**
    * Explains what to look at in a result.
    */
   public static function warning(string $code): TranslatableMarkup {
@@ -64,6 +110,11 @@ final class Explanation {
       'columns_separated' => new TranslatableMarkup('Columns were read one after the other.'),
       'annotations_omitted' => new TranslatableMarkup('Comments or form fields were left out.'),
       'pages_without_text' => new TranslatableMarkup('Some pages have no text that can be read.'),
+      'figures_incomplete' => new TranslatableMarkup('Not the whole text was searched for figures. It is too long or has too many of them.'),
+      'figures_truncated' => new TranslatableMarkup('Not all figures are listed here. Those to check come first.'),
+      'figures_unavailable' => new TranslatableMarkup('The figures could not be loaded. Process the document again.'),
+      'domain_unsupported' => new TranslatableMarkup('Nobody has defined yet which figures to look for in this domain.'),
+      'decisions_lost' => new TranslatableMarkup('Some decisions about figures were lost, because the document was read again. Please check the figures.'),
       default => new TranslatableMarkup('Something else to check: @code', ['@code' => $code]),
     };
   }

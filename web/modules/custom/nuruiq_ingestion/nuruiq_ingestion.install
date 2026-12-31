@@ -40,7 +40,7 @@ function nuruiq_ingestion_schema(): array {
           'not null' => TRUE,
         ],
         'phase' => [
-          'description' => 'send, reprocess, poll, done, failed or remove.',
+          'description' => 'What comes next. See the class Phase.',
           'type' => 'varchar_ascii',
           'length' => 16,
           'not null' => TRUE,
@@ -60,6 +60,34 @@ function nuruiq_ingestion_schema(): array {
       ],
       'primary key' => ['nid'],
       'indexes' => ['due' => ['phase', 'next_attempt']],
+    ],
+    'nuruiq_figure' => [
+      'description' => 'A copy of the figures that the engine found, with decisions that it has to hear of.',
+      'fields' => [
+        'nid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+        'id' => [
+          'description' => 'The ID in the engine. It changes when the document is read again.',
+          'type' => 'int',
+          'size' => 'big',
+          'unsigned' => TRUE,
+          'not null' => TRUE,
+        ],
+        'vid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+        'status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE],
+        'decision' => [
+          'description' => 'Set until the engine knows it.',
+          'type' => 'varchar_ascii',
+          'length' => 16,
+        ],
+        'reviewer' => ['type' => 'varchar_ascii', 'length' => 128],
+        'data' => [
+          'description' => 'What the engine says about the figure, as JSON.',
+          'type' => 'text',
+          'size' => 'big',
+          'not null' => TRUE,
+        ],
+      ],
+      'primary key' => ['nid', 'id'],
     ],
   ];
 }
@@ -113,5 +141,19 @@ function nuruiq_ingestion_update_11002(): void {
       'not null' => TRUE,
       'default' => '',
     ]);
+  }
+}
+
+/**
+ * Adds the figures, and has all documents read again to find them.
+ */
+function nuruiq_ingestion_update_11003(): void {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('nuruiq_figure')) {
+    $schema->createTable('nuruiq_figure', nuruiq_ingestion_schema()['nuruiq_figure']);
+  }
+  $done = \Drupal::database()->select('nuruiq_outbox', 'o')->fields('o', ['nid'])->condition('phase', 'done')->execute()->fetchCol();
+  foreach ($done as $nid) {
+    \Drupal::service(Outbox::class)->retry((int) $nid);
   }
 }

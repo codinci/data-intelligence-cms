@@ -10,7 +10,7 @@ Start it through `data-intelligence-infrastructure`. It needs MariaDB and the va
 |---|---|
 | `config/sync` | Exported configuration, the source of truth for types, fields, roles and workflow |
 | `web/modules/custom/nuruiq_core` | Access grants, processing status, reference data, health check |
-| `web/modules/custom/nuruiq_ingestion` | Outbox, signed requests to the engine, retries, and the page **Content → Processing** |
+| `web/modules/custom/nuruiq_ingestion` | Outbox, signed requests to the engine, retries, the page **Content → Processing**, and the figures of each document |
 | `scripts/init-site.sh` | Installs an empty database or updates an existing site |
 | `web/sites/default/settings.php` | Reads every environment-specific value from the environment |
 | `vendor`, `web/core` | Installed by Composer in the image; not in Git |
@@ -24,14 +24,20 @@ Draft → Editorial Review → Approved → Published → Archived → (restore)
 | Role | Can |
 |---|---|
 | Researcher | Create, edit own content, submit for review |
-| Reviewer | Approve or request changes; cannot edit; sees restricted and unpublished content |
-| Editor | Edit everything, publish, archive, restore, process a document again; cannot approve |
+| Reviewer | Approve or request changes, confirm or reject figures; cannot edit; sees restricted and unpublished content |
+| Editor | Edit everything, publish, archive, restore, process a document again, confirm or reject figures; cannot approve |
 | Administrator | Everything |
 | Public | Read published public content |
 
 Changing anything published starts a new draft, which goes through review while the old version stays online. So does reverting to an old revision. The rule applies whenever a node is saved: whatever claims to be approved or published but was not reviewed becomes a draft.
 
 **Content → Processing** shows these three roles how far the engine is with each document that they may see, and why one failed or needs a review.
+
+## Figures
+
+The tab **Figures** of a published document lists what the engine found in it: value, unit, period, place, the original text, and what to check. An editor or reviewer confirms or rejects them. The decision counts here at once, and the worker passes it on. It is not taken while the document is being read, because the figures may change then.
+
+The page shows a copy of up to 2,000 figures. The engine stays the authority. Conflicts with other documents are as they were when the figures were fetched, and only name documents that the user may see.
 
 ## Common tasks
 

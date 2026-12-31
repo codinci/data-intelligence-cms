@@ -49,6 +49,7 @@ permissions:
   - 'edit terms in research_topic'
   - 'process documents again'
   - 'revert all revisions'
+  - 'review figures'
   - 'use editorial transition archive'
   - 'use editorial transition create_new_draft'
   - 'use editorial transition publish'

@@ -11,6 +11,7 @@ dependencies:
     - navigation
     - node
     - nuruiq_core
+    - nuruiq_ingestion
     - system
 id: reviewer
 label: Reviewer
@@ -20,6 +21,7 @@ permissions:
   - 'access content'
   - 'access content overview'
   - 'access navigation'
+  - 'review figures'
   - 'use editorial transition approve'
   - 'use editorial transition request_changes'
   - 'use text format basic_html'

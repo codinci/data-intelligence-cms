@@ -13,6 +13,9 @@ enum Phase: string {
   // The engine should have the document. If not, it is sent.
   case Reprocess = 'reprocess';
   case Poll = 'poll';
+  // The document is done. What follows is about the figures in it.
+  case Figures = 'figures';
+  case Review = 'review';
   case Done = 'done';
   case Failed = 'failed';
   case Remove = 'remove';

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\nuruiq_ingestion;
 
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\node\NodeInterface;
@@ -28,6 +29,8 @@ final class Dispatcher {
     private readonly Outbox $outbox,
     private readonly EngineClient $engine,
     private readonly DocumentPayload $payload,
+    private readonly Figures $figures,
+    private readonly Connection $database,
     private readonly EntityTypeManagerInterface $entityTypeManager,
     #[Autowire(service: 'lock')]
     private readonly LockBackendInterface $lock,
@@ -83,9 +86,16 @@ final class Dispatcher {
         $this->withdraw($item, $item->withdrawnVid);
         return;
       }
+      if ($item->phase === Phase::Send || $item->phase === Phase::Reprocess) {
+        // While the engine still has the figures that they are about. If this
+        // fails, the page asks people to look again.
+        $this->passOn($item, $node);
+      }
       match ($item->phase) {
         Phase::Send => $this->send($item, $node),
         Phase::Reprocess => $this->reprocess($item, $node),
+        Phase::Figures => $this->fetch($item, $node),
+        Phase::Review => $this->review($item, $node),
         default => $this->poll($item, $node),
       };
     }
@@ -211,9 +221,124 @@ final class Dispatcher {
     }
     match ($status) {
       ProcessingStatus::Failed => $this->fail($item, is_string($response->data['error_code'] ?? NULL) ? $response->data['error_code'] : 'unknown', $response->errorDetail()),
-      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => $this->outbox->advance($item, Phase::Done, status: $status, warnings: $response->warnings()),
+      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => is_array($response->data['observations'] ?? NULL)
+        ? $this->outbox->advance($item, Phase::Figures, status: $status, warnings: $response->warnings())
+        // Nobody looked for figures.
+        : $this->finish($item, [], $response->warnings(), $status),
       default => $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), $status),
     };
+  }
+
+  /**
+   * Copies the figures of a document, so that pages need not ask the engine.
+   */
+  private function fetch(OutboxItem $item, NodeInterface $node): void {
+    $figures = [];
+    $warnings = $item->warnings;
+    // If there are too many, those are missing that need nobody.
+    foreach (Figures::STATUSES as $status) {
+      $after = 0;
+      do {
+        // One document can take more requests than the lock allows for.
+        if (!$this->lock->acquire(self::LOCK, self::LOCK_SECONDS)) {
+          return;
+        }
+        $response = $this->engine->figures((string) $node->uuid(), $status, $after, $item->correlationId);
+        if ($response->code !== 200) {
+          $this->withoutFigures($item, $response);
+          return;
+        }
+        if (($response->data['revision_id'] ?? NULL) !== $item->vid) {
+          $this->outbox->advance($item, Phase::Poll, warnings: $warnings);
+          return;
+        }
+        $found = $response->figures();
+        $after = $response->data['next'] ?? NULL;
+        if ($found === NULL || !($after === NULL || is_int($after))) {
+          $this->finish($item, [], [...$warnings, 'figures_unavailable']);
+          return;
+        }
+        array_push($figures, ...$found);
+        if (count($figures) > Figures::MAX || ($after !== NULL && count($figures) === Figures::MAX)) {
+          $figures = array_slice($figures, 0, Figures::MAX);
+          $warnings[] = 'figures_truncated';
+          break 2;
+        }
+      } while ($after !== NULL);
+    }
+    $this->finish($item, $figures, $warnings);
+  }
+
+  /**
+   * Passes decisions on, and starts over if they were about something else.
+   */
+  private function review(OutboxItem $item, NodeInterface $node): void {
+    $response = $this->passOn($item, $node);
+    if (!$response) {
+      $this->outbox->advance($item, Phase::Done, warnings: $item->warnings);
+    }
+    elseif ($response->code === 409 || $response->code === 422) {
+      $this->outbox->advance($item, Phase::Figures, warnings: $item->warnings);
+    }
+    else {
+      $this->withoutFigures($item, $response);
+    }
+  }
+
+  /**
+   * Tells the engine what people decided.
+   *
+   * @return \Drupal\nuruiq_ingestion\EngineResponse|null
+   *   The answer if it was a refusal.
+   */
+  private function passOn(OutboxItem $item, NodeInterface $node): ?EngineResponse {
+    foreach ($this->figures->pending($item->nid) as [$ids, $decision, $reviewer]) {
+      if (!$this->lock->acquire(self::LOCK, self::LOCK_SECONDS)) {
+        return new EngineResponse(0);
+      }
+      $response = $this->engine->review((string) $node->uuid(), $ids, $decision, $reviewer, $item->correlationId);
+      if ($response->code !== 200) {
+        return $response;
+      }
+      $this->figures->decided($item->nid, $ids, $decision, $reviewer);
+    }
+    return NULL;
+  }
+
+  /**
+   * Handles an answer without figures. The document itself is done.
+   */
+  private function withoutFigures(OutboxItem $item, EngineResponse $response): void {
+    if ($response->mayPass()) {
+      $this->retryOrFail($item, $response->errorCode());
+    }
+    elseif ($response->errorCode() === 'unknown_document') {
+      $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
+    }
+    else {
+      $this->finish($item, [], [...$item->warnings, 'figures_unavailable']);
+    }
+  }
+
+  /**
+   * Stores the figures of a document, and has nothing more to do for it.
+   */
+  private function finish(OutboxItem $item, array $figures, array $warnings, ?ProcessingStatus $status = NULL): bool {
+    $transaction = $this->database->startTransaction();
+    try {
+      // First, because it locks the row and shows whether this is outdated.
+      if (!$this->outbox->advance($item, Phase::Done, status: $status, warnings: $warnings)) {
+        return FALSE;
+      }
+      if (!$this->figures->replace($item->nid, $item->vid, $figures)) {
+        $this->outbox->warn($item->nid, 'decisions_lost');
+      }
+    }
+    catch (\Exception $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    return TRUE;
   }
 
   /**
@@ -223,9 +348,9 @@ final class Dispatcher {
    */
   private function retryOrFail(OutboxItem $item, string $error_code): void {
     $attempts = $item->attempts + 1;
-    if ($item->phase === Phase::Poll) {
+    if (in_array($item->phase, [Phase::Poll, Phase::Figures, Phase::Review], TRUE)) {
       // The engine has the document, so not reaching it is no verdict on it.
-      $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), error_code: $error_code);
+      $this->outbox->advance($item, $item->phase, $attempts, $this->pollDelay($attempts), error_code: $error_code, warnings: $item->warnings);
       return;
     }
     if ($item->withdrawnVid !== NULL) {

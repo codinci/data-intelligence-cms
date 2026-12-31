@@ -20,6 +20,12 @@ final readonly class OutboxItem {
     // Set while the engine has not confirmed that it forgot everything up to
     // this revision. Then this comes before the next step.
     public ?int $withdrawnVid,
+    /**
+     * Codes of what a person should know about the result.
+     *
+     * @var string[]
+     */
+    public array $warnings = [],
   ) {}
 
 }
