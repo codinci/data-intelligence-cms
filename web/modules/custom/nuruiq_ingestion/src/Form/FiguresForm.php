@@ -92,7 +92,11 @@ final class FiguresForm extends FormBase {
     ];
     $form['pager'] = ['#type' => 'pager'];
     if ($may_decide && $rows) {
-      $form['actions'] = ['#type' => 'actions'];
+      $form['actions'] = [
+        '#type' => 'actions',
+        '#attributes' => ['class' => ['nuruiq-figures-actions']],
+        '#attached' => ['library' => ['nuruiq_ingestion/figures']],
+      ];
       foreach (['confirmed' => $this->t('Confirm'), 'rejected' => $this->t('Reject')] as $decision => $label) {
         $form['actions'][$decision] = [
           '#type' => 'submit',
@@ -214,8 +218,10 @@ final class FiguresForm extends FormBase {
     }
     $check = array_map(Explanation::doubt(...), $figure['doubts']);
     return [
+      // Names the checkbox for screen readers.
+      'title' => ['data' => ['#title' => self::amount($figure) . ', ' . $about[0]]],
       'figure' => ['data' => self::lines([
-        ['strong', $figure['value'] . ' ' . $figure['unit']],
+        ['strong', self::amount($figure)],
         ['div', $figure['measure']],
       ])],
       'about' => ['data' => self::lines(array_map(static fn ($text): array => ['div', $text], $about))],
@@ -235,6 +241,15 @@ final class FiguresForm extends FormBase {
   }
 
   /**
+   * Writes "54990000" as "54,990,000", and never rounds.
+   */
+  private static function amount(array $figure): string {
+    [$whole, $rest] = explode('.', $figure['value'], 2) + [1 => NULL];
+    $grouped = preg_replace('/\B(?=(\d{3})+$)/', ',', $whole);
+    return $grouped . ($rest === NULL ? '' : ".$rest") . ' ' . $figure['unit'];
+  }
+
+  /**
    * Lists other figures that say something else.
    *
    * They can be in documents that this user may not see. Then nothing tells
@@ -247,19 +262,20 @@ final class FiguresForm extends FormBase {
       if (!$other instanceof NodeInterface || !$other->access('view')) {
         continue;
       }
-      $value = $conflict['value'] . ' ' . $conflict['unit'];
+      $value = self::amount($conflict);
       $is_same = $other->id() === $node->id();
       $text = $is_same
         ? $this->t('This document also says @value.', ['@value' => $value])
         : $this->t('Another document says @value:', ['@value' => $value]) . ' ';
-      $lines[] = [
+      // Several rows can say the same.
+      $lines[$other->id() . ' ' . $value] = [
         '#type' => 'html_tag',
         '#tag' => 'div',
         'text' => ['#plain_text' => $text],
         'link' => $is_same ? [] : $other->toLink()->toRenderable(),
       ];
     }
-    return $lines;
+    return array_values($lines);
   }
 
   /**

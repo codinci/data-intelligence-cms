@@ -1,0 +1,8 @@
+/* The list can be long, so the buttons stay in view. */
+.nuruiq-figures-actions {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  padding-block: 0.75rem;
+  backdrop-filter: blur(0.75rem);
+}

@@ -244,24 +244,28 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->answer($page + ['items' => [self::figure(3)], 'next' => 3]);
     $hostile = self::figure(8, more: ['quote' => '<b>8</b>', 'period' => NULL]);
     $this->answer($page + ['items' => [$hostile], 'next' => NULL]);
-    $this->answer($page + ['items' => [self::figure(5, 'accepted')], 'next' => NULL]);
+    $large = self::figure(6, 'accepted', ['value' => '12345678.0125']);
+    $this->answer($page + ['items' => [self::figure(5, 'accepted'), $large], 'next' => NULL]);
     $this->answer($page + ['items' => [], 'next' => NULL]);
     $this->answer($page + ['items' => [], 'next' => NULL]);
     $this->dispatch();
     $this->dispatch();
 
     $this->assertSame([0, 3, 0, 0, 0], array_column($this->bodies('/search'), 'after'));
-    $this->assertSame(['accepted' => 1, 'needs_review' => 2], $this->counts($node));
+    $this->assertSame(['accepted' => 2, 'needs_review' => 2], $this->counts($node));
     $html = $this->page('editor', $node);
-    $this->assertStringContainsString('1003 mm', $html);
+    $this->assertStringContainsString('1,003 mm', $html);
     $this->assertStringContainsString('&lt;b&gt;8&lt;/b&gt;', $html);
     $this->assertStringContainsString('No period', $html);
+    $this->assertStringContainsString('Update 1,003 mm, 2020', $html);
     $this->assertStringContainsString('The value is approximate.', $html);
     $this->assertStringContainsString('Not the whole text was searched', $html);
     // Those that wait for a person come alone at first.
-    $this->assertStringNotContainsString('1005 mm', $html);
-    $this->assertStringContainsString('1005 mm', $this->page('editor', $node, ['show' => 'all']));
-    $this->assertStringContainsString('1005 mm', $this->page('editor', $node, ['show' => 'accepted']));
+    $this->assertStringNotContainsString('1,005 mm', $html);
+    $this->assertStringContainsString('1,005 mm', $this->page('editor', $node, ['show' => 'all']));
+    $html = $this->page('editor', $node, ['show' => 'accepted']);
+    $this->assertStringContainsString('1,005 mm', $html);
+    $this->assertStringContainsString('12,345,678.0125 mm', $html);
 
     $request = $this->visit($this->accountWithRole('editor'), '/admin/content/documents');
     $build = $this->container->get('class_resolver')->getInstanceFromDefinition(DocumentsController::class)($request);
@@ -364,13 +368,14 @@ final class FiguresTest extends ExportedConfigTestBase {
       self::figure(1, more: [
         'conflicts' => [
           ['document_uuid' => $open->uuid(), 'value' => '555', 'unit' => 'mm'],
+          ['document_uuid' => $open->uuid(), 'value' => '555', 'unit' => 'mm'],
           ['document_uuid' => $secret->uuid(), 'value' => '777', 'unit' => 'mm'],
           ['document_uuid' => '00000000-0000-4000-8000-000000000000', 'value' => '888', 'unit' => 'mm'],
         ],
       ]),
     ]);
     $html = $this->page('researcher', $node);
-    $this->assertStringContainsString('555', $html);
+    $this->assertSame(1, substr_count($html, '555'));
     $this->assertStringContainsString('Open report', $html);
     foreach (['777', 'Secret report', '888'] as $hidden) {
       $this->assertStringNotContainsString($hidden, $html);
