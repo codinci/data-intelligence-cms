@@ -183,7 +183,7 @@ final class Figures {
   }
 
   /**
-   * Returns the decisions that the engine has not heard of, oldest first.
+   * Returns the decisions that the engine can still take, oldest first.
    *
    * @return \Drupal\nuruiq_ingestion\FigureDecision[]
    *   The decisions.
@@ -192,6 +192,7 @@ final class Figures {
     $rows = $this->database->select(self::DECISIONS, 'd')
       ->fields('d', ['number', 'uuid', 'figures', 'decision', 'reviewer'])
       ->condition('nid', $nid)
+      ->condition('is_outdated', 0)
       ->orderBy('number')
       ->execute();
     $decisions = [];
@@ -199,6 +200,20 @@ final class Figures {
       $decisions[] = new FigureDecision((int) $row->number, $row->uuid, Json::decode($row->figures), $row->decision, $row->reviewer);
     }
     return $decisions;
+  }
+
+  /**
+   * Records that the engine no longer has the figures of a decision.
+   */
+  public function outdate(FigureDecision $decision): void {
+    $this->database->update(self::DECISIONS)->fields(['is_outdated' => 1])->condition('number', $decision->number)->execute();
+  }
+
+  /**
+   * Whether the engine no longer has some figures that people decided about.
+   */
+  public function areOutdated(int $nid): bool {
+    return (bool) $this->database->select(self::DECISIONS, 'd')->condition('nid', $nid)->condition('is_outdated', 1)->countQuery()->execute()->fetchField();
   }
 
   /**

@@ -111,6 +111,13 @@ function nuruiq_ingestion_schema(): array {
         ],
         'decision' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE],
         'reviewer' => ['type' => 'varchar_ascii', 'length' => 128, 'not null' => TRUE],
+        'is_outdated' => [
+          'description' => 'The engine no longer has these figures. Kept until people are told.',
+          'type' => 'int',
+          'size' => 'tiny',
+          'not null' => TRUE,
+          'default' => 0,
+        ],
       ],
       'primary key' => ['number'],
       'indexes' => ['document' => ['nid', 'number']],

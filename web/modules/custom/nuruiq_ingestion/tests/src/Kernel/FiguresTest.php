@@ -376,11 +376,14 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->decide($editor, $node, [1], 'confirmed');
     $this->decide($editor, $node, [2], 'rejected');
     $this->answer(['type' => 'urn:nuruiq:problem:observations_changed'], 409);
-    $this->answer(['counts' => self::COUNTS]);
+    $this->answer([], 503);
     $this->dispatch();
+    // The first one is not sent again, but not forgotten either.
+    $this->answer(['counts' => self::COUNTS]);
+    $this->dispatch(3600);
     $this->answerFigures($node, [self::figure(2, 'rejected'), self::figure(3)]);
     $this->dispatch();
-    $this->assertSame(['confirmed', 'rejected'], array_column($this->bodies('/review'), 'decision'));
+    $this->assertSame(['confirmed', 'rejected', 'rejected'], array_column($this->bodies('/review'), 'decision'));
     $this->assertSame(['needs_review' => 1, 'rejected' => 1], $this->counts($node));
     $this->assertSame(['decisions_lost'], $this->warnings($node));
   }
@@ -537,6 +540,14 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->answer(array_diff_key($right, ['next' => 0]));
     $this->dispatch();
     $this->assertSame(['figures_unavailable'], $this->warnings($node));
+    // The pages disagree about how many there are.
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answerDone($node);
+    $this->dispatch();
+    $this->answer(self::listing($node, [self::figure(3)], 3, ['needs_review' => 3]));
+    $this->answer(self::listing($node, [self::figure(4)], NULL, ['needs_review' => 2]));
+    $this->dispatch();
+    $this->assertSame(['figures_unavailable'], $this->warnings($node));
     // One figure cannot have two statuses.
     $this->container->get(Outbox::class)->retry((int) $node->id());
     $this->answerDone($node);
@@ -626,8 +637,11 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->assertSame([], $this->counts($node));
 
     $other = $this->createWithFiguresAfter($node);
+    $this->decide($this->accountWithRole('editor'), $other, [2], 'confirmed');
     $other->set('moderation_state', 'archived')->save();
     $this->assertSame([], $this->counts($other));
+    // The decision goes too, but not in silence.
+    $this->assertSame(['decisions_lost'], $this->warnings($other));
     $this->assertSame(0, (int) $this->container->get('database')->select('nuruiq_figure')->condition('nid', $other->id())->countQuery()->execute()->fetchField());
   }
 

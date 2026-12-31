@@ -248,6 +248,7 @@ final class Dispatcher {
   private function fetch(OutboxItem $item, NodeInterface $node): void {
     $figures = [];
     $pages = 0;
+    $counts = NULL;
     $warnings = $item->warnings;
     // If there are too many, those are missing that need nobody.
     foreach (Figures::STATUSES as $status) {
@@ -272,7 +273,8 @@ final class Dispatcher {
           && ($response->data['revision_id'] ?? NULL) === $item->vid
           && !array_intersect_key($figures, $found)
           && $response->hasCounts()
-          && ($after !== NULL || $number === $response->data['counts'][$status])
+          && $response->data['counts'] === ($counts ??= $response->data['counts'])
+          && ($after !== NULL || $number === $counts[$status])
           && ++$pages <= self::MAX_PAGES;
         if (!$is_right) {
           // Asking again would give the same. A person can start over.
@@ -299,10 +301,8 @@ final class Dispatcher {
     if (!$response) {
       $this->outbox->advance($item, Phase::Done, warnings: $warnings);
     }
-    elseif ($response->errorCode() === 'unknown_document') {
-      $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
-    }
     elseif ($response->isOutdated()) {
+      // If the engine lost the whole document, it is sent again after that.
       $this->outbox->advance($item, Phase::Figures, warnings: $warnings);
     }
     elseif ($response->mayPass()) {
@@ -322,7 +322,6 @@ final class Dispatcher {
    *   The answer if one was not a success.
    */
   private function passOn(OutboxItem $item, NodeInterface $node): ?EngineResponse {
-    $outdated = NULL;
     foreach ($this->figures->pending($item->nid) as $decision) {
       if (!$this->lock->acquire(self::LOCK, self::LOCK_SECONDS)) {
         return new EngineResponse(0);
@@ -330,7 +329,7 @@ final class Dispatcher {
       $response = $this->engine->review((string) $node->uuid(), $decision, $item->correlationId);
       if ($response->isOutdated()) {
         // The others can be about figures that are still there.
-        $outdated = $response;
+        $this->figures->outdate($decision);
         continue;
       }
       if ($response->code !== 200) {
@@ -341,7 +340,8 @@ final class Dispatcher {
       }
       $this->figures->decided($item->nid, $decision);
     }
-    return $outdated;
+    // Perhaps since an earlier attempt that was interrupted.
+    return $this->figures->areOutdated($item->nid) ? new EngineResponse(409) : NULL;
   }
 
   /**
@@ -426,10 +426,13 @@ final class Dispatcher {
   }
 
   /**
-   * Asks often at first, then once every five minutes.
+   * Asks often at first, then every five minutes at most.
+   *
+   * Random, like the delay after a failure.
    */
   private function pollDelay(int $attempts): int {
-    return min(5 * 2 ** min($attempts, 6), 300);
+    $delay = min(5 * 2 ** min($attempts, 6), 300);
+    return random_int(intdiv($delay, 2), $delay);
   }
 
 }

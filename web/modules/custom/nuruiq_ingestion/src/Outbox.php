@@ -9,6 +9,8 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\IntegrityConstraintViolationException;
 use Drupal\nuruiq_core\Processing\ProcessingStatus;
 use Drupal\nuruiq_core\Processing\ProcessingStatusRepository;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * Remembers which documents the engine has to hear about.
@@ -28,6 +30,8 @@ final class Outbox {
     private readonly TimeInterface $time,
     private readonly ProcessingStatusRepository $status,
     private readonly Figures $figures,
+    #[Autowire(service: 'logger.channel.default')]
+    private readonly LoggerInterface $logger,
   ) {}
 
   /**
@@ -160,7 +164,11 @@ final class Outbox {
       }
       if ($query->execute()) {
         // What was found in it is withdrawn as well.
-        $this->figures->replace($nid, $vid, []);
+        if (!$this->figures->replace($nid, $vid, [])) {
+          $this->warn($nid, 'decisions_lost');
+          // Soon nothing here remembers the document.
+          $this->logger->warning('Document @nid was withdrawn before the engine heard what people decided about its figures. These decisions are lost.', ['@nid' => $nid]);
+        }
         if (!$deleted) {
           $this->status->set($nid, $vid, ProcessingStatus::Removing);
         }
