@@ -273,7 +273,7 @@ final class Dispatcher {
           && ($response->data['revision_id'] ?? NULL) === $item->vid
           && !array_intersect_key($figures, $found)
           && $response->hasCounts()
-          && $response->data['counts'] === ($counts ??= $response->data['counts'])
+          && $response->data['counts'] == ($counts ??= $response->data['counts'])
           && ($after !== NULL || $number === $counts[$status])
           && ++$pages <= self::MAX_PAGES;
         if (!$is_right) {

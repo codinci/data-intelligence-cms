@@ -163,8 +163,10 @@ final class FiguresTest extends ExportedConfigTestBase {
    * Queues the figures of a document, one page for each status.
    */
   private function answerFigures(NodeInterface $node, array $figures): void {
+    $counts = array_count_values(array_column($figures, 'status'));
     foreach (Figures::STATUSES as $status) {
-      $this->answer(self::listing($node, array_values(array_filter($figures, static fn (array $figure): bool => $figure['status'] === $status))));
+      $found = array_filter($figures, static fn (array $figure): bool => $figure['status'] === $status);
+      $this->answer(self::listing($node, array_values($found), counts: $counts));
     }
   }
 
@@ -278,13 +280,14 @@ final class FiguresTest extends ExportedConfigTestBase {
   public function testFiguresAreCopiedAndShown(): void {
     $node = $this->createDocument();
     $this->answerDone($node, warnings: ['figures_incomplete']);
-    $this->answer(self::listing($node, [self::figure(3)], 3, ['needs_review' => 2]));
+    $counts = ['needs_review' => 2, 'accepted' => 2];
+    $this->answer(self::listing($node, [self::figure(3)], 3, $counts));
     $hostile = self::figure(8, more: ['quote' => '<b>8</b>', 'period' => NULL]);
-    $this->answer(self::listing($node, [$hostile], counts: ['needs_review' => 2]));
+    $this->answer(self::listing($node, [$hostile], counts: $counts));
     $large = self::figure(6, 'accepted', ['value' => '12345678.0125']);
-    $this->answer(self::listing($node, [self::figure(5, 'accepted'), $large]));
-    $this->answer(self::listing($node, []));
-    $this->answer(self::listing($node, []));
+    $this->answer(self::listing($node, [self::figure(5, 'accepted'), $large], counts: $counts));
+    $this->answer(self::listing($node, [], counts: $counts));
+    $this->answer(self::listing($node, [], counts: $counts));
     $this->dispatch();
     $this->dispatch();
 
@@ -552,8 +555,9 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->container->get(Outbox::class)->retry((int) $node->id());
     $this->answerDone($node);
     $this->dispatch();
-    $this->answer($right);
-    $this->answer(self::listing($node, [self::figure(3, 'accepted')]));
+    $counts = ['needs_review' => 1, 'accepted' => 1];
+    $this->answer(self::listing($node, [self::figure(3)], counts: $counts));
+    $this->answer(self::listing($node, [self::figure(3, 'accepted')], counts: $counts));
     $this->dispatch();
     $this->assertSame(['figures_unavailable'], $this->warnings($node));
     $this->dispatch(86400);
