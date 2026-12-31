@@ -472,7 +472,12 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->answer(['unexpected' => TRUE]);
     $this->dispatch(3600);
     $this->assertCount($sent + 2, $this->sent);
-    $this->assertCount(2, $this->bodies('/review'));
+    // It is never given up, however long the engine is away.
+    for ($attempt = 0; $attempt < 12; $attempt++) {
+      $this->answer([], 503);
+      $this->dispatch(3600);
+    }
+    $this->assertCount(14, $this->bodies('/review'));
     $this->answer(['counts' => self::COUNTS]);
     $this->answerDone($node);
     $this->dispatch(3600);
@@ -483,7 +488,7 @@ final class FiguresTest extends ExportedConfigTestBase {
    * A refused key does not cost what people decided.
    */
   public function testDecisionsSurviveRefusal(): void {
-    $node = $this->createWithFigures([self::figure(1)]);
+    $node = $this->createWithFigures([self::figure(1), self::figure(2)]);
     $this->decide($this->accountWithRole('editor'), $node, [1], 'rejected');
     $refusal = ['type' => 'urn:nuruiq:problem:unauthorized'];
     $this->answer($refusal, 401);
@@ -491,14 +496,20 @@ final class FiguresTest extends ExportedConfigTestBase {
     // The same request would be refused again.
     $this->dispatch(86400);
     $this->assertCount(1, $this->bodies('/review'));
+    // Another decision waits behind it.
+    $this->decide($this->accountWithRole('editor'), $node, [2], 'confirmed');
+    $this->dispatch(86400);
+    $this->assertCount(1, $this->bodies('/review'));
+    $this->assertSame(['confirmed' => 1, 'rejected' => 1], $this->counts($node));
     $this->assertStringContainsString('The engine refused what people decided', $this->page('editor', $node));
     // Not even then is the document read again before the decision is through.
     $this->container->get(Outbox::class)->retry((int) $node->id());
     $this->answer($refusal, 401);
     $this->dispatch();
     $this->assertStringContainsString('Processing the document failed.', $this->page('editor', $node));
-    $this->assertSame(['rejected' => 1], $this->counts($node));
+    $this->assertSame(['confirmed' => 1, 'rejected' => 1], $this->counts($node));
     $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answer(['counts' => self::COUNTS]);
     $this->answer(['counts' => self::COUNTS]);
     $this->answerDone($node);
     $this->dispatch();
@@ -645,6 +656,9 @@ final class FiguresTest extends ExportedConfigTestBase {
     $other->set('moderation_state', 'archived')->save();
     $this->assertSame([], $this->counts($other));
     // The decision goes too, but not in silence.
+    $this->assertSame(['decisions_lost'], $this->warnings($other));
+    $this->answer([], 503);
+    $this->dispatch();
     $this->assertSame(['decisions_lost'], $this->warnings($other));
     $this->assertSame(0, (int) $this->container->get('database')->select('nuruiq_figure')->condition('nid', $other->id())->countQuery()->execute()->fetchField());
   }

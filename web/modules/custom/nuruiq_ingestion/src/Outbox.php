@@ -335,6 +335,9 @@ final class Outbox {
   /**
    * Writes down what a person decided about figures, and has it passed on.
    *
+   * If the engine refused an earlier decision, this one waits behind it until
+   * somebody starts over: the same request would be refused again.
+   *
    * @param int $nid
    *   The node ID.
    * @param int $vid
@@ -363,6 +366,10 @@ final class Outbox {
         ->condition('vid', $vid)
         ->condition('phase', [Phase::Done->value, Phase::Review->value], 'IN')
         ->execute();
+      // The update locked the row, so the warnings cannot change now.
+      if ($is_open && in_array('decisions_refused', $this->warnings($nid), TRUE)) {
+        $this->database->update(self::TABLE)->fields(['phase' => Phase::Done->value])->condition('nid', $nid)->execute();
+      }
       return $is_open ? $this->figures->decide($nid, $vid, $ids, $decision, $reviewer) : 0;
     }
     catch (\Exception $exception) {

@@ -93,8 +93,10 @@ final class Dispatcher {
         // are outdated already, the page asks people to look again.
         $response = $this->passOn($item, $node);
         if ($response && !$response->isOutdated()) {
+          // Decisions can wait for as long as it takes. This does not count as
+          // an attempt to send the document.
           $response->mayPass()
-            ? $this->retryOrFail($item, $response->errorCode())
+            ? $this->outbox->advance($item, $item->phase, $item->attempts, $this->pollDelay(self::MAX_SEND_ATTEMPTS), error_code: $response->errorCode(), warnings: $item->warnings)
             : $this->fail($item, $response->errorCode());
           return;
         }
@@ -407,7 +409,7 @@ final class Dispatcher {
     // From half a minute up to an hour. Random, so that documents which failed
     // together do not all return together.
     $delay = min(30 * 2 ** ($attempts - 1), 3600);
-    $this->outbox->advance($item, $item->phase, $attempts, random_int(intdiv($delay, 2), $delay), error_code: $error_code);
+    $this->outbox->advance($item, $item->phase, $attempts, random_int(intdiv($delay, 2), $delay), error_code: $error_code, warnings: $item->warnings);
   }
 
   /**
