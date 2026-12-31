@@ -12,6 +12,7 @@ use Drupal\file\Entity\File;
 use Drupal\node\NodeInterface;
 use Drupal\nuruiq_core\Processing\ProcessingStatus;
 use Drupal\nuruiq_core\Processing\ProcessingStatusRepository;
+use Drupal\nuruiq_ingestion\DocumentPayload;
 use Drupal\nuruiq_ingestion\Command\RetryCommand;
 use Drupal\nuruiq_ingestion\Dispatcher;
 use Drupal\nuruiq_ingestion\Outbox;
@@ -624,6 +625,20 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->dispatch(10);
     $this->assertStatus('needs_review', $node);
     $this->assertSame(['done', NULL, NULL, 'shifted_text,hidden_text,figures_not_searched'], $outcome());
+  }
+
+  /**
+   * The engine reads its own copy if the file is gone here.
+   */
+  public function testProcessesAgainWithoutFile(): void {
+    $node = $this->createDocument();
+    $this->sendAndFinish($node);
+    unlink(DocumentPayload::file($node)->getFileUri());
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answer($node, 'queued', 202);
+    $this->assertSame(1, $this->dispatch());
+    $this->assertStringEndsWith('/reprocess', (string) $this->request(1)->getUri());
+    $this->assertStatus('queued', $node);
   }
 
   /**

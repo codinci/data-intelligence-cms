@@ -163,11 +163,12 @@ final class Dispatcher {
    * Has the engine read a document again.
    *
    * It gets the document first, in case it lacks it or its file, or the owner
-   * changed. That alone has nothing read again that it knew.
+   * changed. That alone has nothing read again that it knew. If the file is
+   * gone here, the engine may still have it.
    */
   private function reprocess(OutboxItem $item, NodeInterface $node): void {
-    $response = $this->register($item, $node);
-    if ($response->code === 200) {
+    $response = is_readable((string) DocumentPayload::file($node)?->getFileUri()) ? $this->register($item, $node) : NULL;
+    if (!$response || $response->code === 200) {
       $response = $this->engine->reprocess((string) $node->uuid(), $item->vid, $item->correlationId);
       if ($response->errorCode() === 'unknown_document') {
         $item->attempts + 1 < self::MAX_SEND_ATTEMPTS
