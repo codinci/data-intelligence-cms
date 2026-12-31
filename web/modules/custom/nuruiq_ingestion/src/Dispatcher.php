@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\nuruiq_ingestion;
 
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\node\NodeInterface;
@@ -20,6 +21,8 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 final class Dispatcher {
 
   private const int MAX_SEND_ATTEMPTS = 10;
+  // Many more than the figures that are copied fill.
+  private const int MAX_PAGES = 100;
   private const string LOCK = 'nuruiq_ingestion.dispatcher';
   // Longer than two requests may take, including their timeouts.
   private const float LOCK_SECONDS = 150.0;
@@ -28,6 +31,8 @@ final class Dispatcher {
     private readonly Outbox $outbox,
     private readonly EngineClient $engine,
     private readonly DocumentPayload $payload,
+    private readonly Figures $figures,
+    private readonly Connection $database,
     private readonly EntityTypeManagerInterface $entityTypeManager,
     #[Autowire(service: 'lock')]
     private readonly LockBackendInterface $lock,
@@ -83,9 +88,24 @@ final class Dispatcher {
         $this->withdraw($item, $item->withdrawnVid);
         return;
       }
+      if ($item->phase === Phase::Send || $item->phase === Phase::Reprocess) {
+        // While the engine still has the figures that they are about. If they
+        // are outdated already, the page asks people to look again.
+        $response = $this->passOn($item, $node);
+        if ($response && !$response->isOutdated()) {
+          // Decisions can wait for as long as it takes. This does not count as
+          // an attempt to send the document.
+          $response->mayPass()
+            ? $this->outbox->advance($item, $item->phase, $item->attempts, $this->pollDelay(self::MAX_SEND_ATTEMPTS), error_code: $response->errorCode(), warnings: $item->warnings)
+            : $this->fail($item, $response->errorCode());
+          return;
+        }
+      }
       match ($item->phase) {
         Phase::Send => $this->send($item, $node),
         Phase::Reprocess => $this->reprocess($item, $node),
+        Phase::Figures => $this->fetch($item, $node),
+        Phase::Review => $this->review($item, $node),
         default => $this->poll($item, $node),
       };
     }
@@ -209,11 +229,157 @@ final class Dispatcher {
       $this->fail($item, 'revision_outdated');
       return;
     }
+    $warnings = $response->warnings();
+    $searched = is_array($response->data['observations'] ?? NULL);
+    if (!$searched && !in_array('domain_unsupported', $warnings, TRUE)) {
+      // An engine that is older than the figures does not say so.
+      $warnings[] = 'figures_not_searched';
+    }
     match ($status) {
       ProcessingStatus::Failed => $this->fail($item, is_string($response->data['error_code'] ?? NULL) ? $response->data['error_code'] : 'unknown', $response->errorDetail()),
-      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => $this->outbox->advance($item, Phase::Done, status: $status, warnings: $response->warnings()),
+      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => $searched
+        ? $this->outbox->advance($item, Phase::Figures, $attempts, status: $status, warnings: $warnings)
+        : $this->finish($item, [], $warnings, $status),
       default => $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), $status),
     };
+  }
+
+  /**
+   * Copies the figures of a document, so that pages need not ask the engine.
+   */
+  private function fetch(OutboxItem $item, NodeInterface $node): void {
+    $figures = [];
+    $pages = 0;
+    $counts = NULL;
+    $warnings = $item->warnings;
+    // If there are too many, those are missing that need nobody.
+    foreach (Figures::STATUSES as $status) {
+      $after = 0;
+      $number = 0;
+      do {
+        // One document can take more requests than the lock allows for.
+        if (!$this->lock->acquire(self::LOCK, self::LOCK_SECONDS)) {
+          return;
+        }
+        $response = $this->engine->figures((string) $node->uuid(), $status, $after, $item->correlationId);
+        if ($response->code !== 200) {
+          $this->withoutFigures($item, $response);
+          return;
+        }
+        $found = $response->figures($status, $after);
+        $after = $response->data['next'] ?? NULL;
+        $number += count($found ?? []);
+        $is_right = $found !== NULL
+          && ($response->data['document_uuid'] ?? NULL) === $node->uuid()
+          // The engine has just said that it is done with this one.
+          && ($response->data['revision_id'] ?? NULL) === $item->vid
+          && !array_intersect_key($figures, $found)
+          && $response->hasCounts()
+          && $response->data['counts'] == ($counts ??= $response->data['counts'])
+          && ($after !== NULL || $number === $counts[$status])
+          && ++$pages <= self::MAX_PAGES;
+        if (!$is_right) {
+          // Asking again would give the same. A person can start over.
+          $this->finish($item, [], [...$item->warnings, 'figures_unavailable']);
+          return;
+        }
+        $figures += $found;
+        if (count($figures) > Figures::MAX || ($after !== NULL && count($figures) === Figures::MAX)) {
+          $figures = array_slice($figures, 0, Figures::MAX);
+          $warnings[] = 'figures_truncated';
+          break 2;
+        }
+      } while ($after !== NULL);
+    }
+    $this->finish($item, $figures, $warnings);
+  }
+
+  /**
+   * Passes decisions on, and starts over if they were about something else.
+   */
+  private function review(OutboxItem $item, NodeInterface $node): void {
+    $response = $this->passOn($item, $node);
+    $warnings = array_diff($item->warnings, ['decisions_refused']);
+    if (!$response) {
+      $this->outbox->advance($item, Phase::Done, warnings: $warnings);
+    }
+    elseif ($response->isOutdated()) {
+      // If the engine lost the whole document, it is sent again after that.
+      $this->outbox->advance($item, Phase::Figures, warnings: $warnings);
+    }
+    elseif ($response->mayPass()) {
+      $this->retryOrFail($item, $response->errorCode());
+    }
+    else {
+      // As with a wrong key. The decisions stay until somebody starts over.
+      $warnings[] = 'decisions_refused';
+      $this->outbox->advance($item, Phase::Done, error_code: $response->errorCode(), warnings: $warnings);
+    }
+  }
+
+  /**
+   * Tells the engine what people decided, in the order in which they did.
+   *
+   * @return \Drupal\nuruiq_ingestion\EngineResponse|null
+   *   The answer if one was not a success.
+   */
+  private function passOn(OutboxItem $item, NodeInterface $node): ?EngineResponse {
+    foreach ($this->figures->pending($item->nid) as $decision) {
+      if (!$this->lock->acquire(self::LOCK, self::LOCK_SECONDS)) {
+        return new EngineResponse(0);
+      }
+      $response = $this->engine->review((string) $node->uuid(), $decision, $item->correlationId);
+      if ($response->isOutdated()) {
+        // The others can be about figures that are still there.
+        $this->figures->outdate($decision);
+        continue;
+      }
+      if ($response->code !== 200) {
+        return $response;
+      }
+      if (!$response->hasCounts()) {
+        return EngineResponse::invalid();
+      }
+      $this->figures->decided($item->nid, $decision);
+    }
+    // Perhaps since an earlier attempt that was interrupted.
+    return $this->figures->areOutdated($item->nid) ? new EngineResponse(409) : NULL;
+  }
+
+  /**
+   * Handles an answer without figures. The document itself is done.
+   */
+  private function withoutFigures(OutboxItem $item, EngineResponse $response): void {
+    if ($response->mayPass()) {
+      $this->retryOrFail($item, $response->errorCode());
+    }
+    elseif ($response->errorCode() === 'unknown_document') {
+      $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
+    }
+    else {
+      $this->finish($item, [], [...$item->warnings, 'figures_unavailable']);
+    }
+  }
+
+  /**
+   * Stores the figures of a document, and has nothing more to do for it.
+   */
+  private function finish(OutboxItem $item, array $figures, array $warnings, ?ProcessingStatus $status = NULL): bool {
+    $transaction = $this->database->startTransaction();
+    try {
+      // First, because it locks the row and shows whether this is outdated.
+      if (!$this->outbox->advance($item, Phase::Done, status: $status, warnings: $warnings)) {
+        return FALSE;
+      }
+      if (!$this->figures->replace($item->nid, $item->vid, $figures)) {
+        $this->outbox->warn($item->nid, 'decisions_lost');
+      }
+    }
+    catch (\Exception $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+    return TRUE;
   }
 
   /**
@@ -223,9 +389,9 @@ final class Dispatcher {
    */
   private function retryOrFail(OutboxItem $item, string $error_code): void {
     $attempts = $item->attempts + 1;
-    if ($item->phase === Phase::Poll) {
+    if (in_array($item->phase, [Phase::Poll, Phase::Figures, Phase::Review], TRUE)) {
       // The engine has the document, so not reaching it is no verdict on it.
-      $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), error_code: $error_code);
+      $this->outbox->advance($item, $item->phase, $attempts, $this->pollDelay($attempts), error_code: $error_code, warnings: $item->warnings);
       return;
     }
     if ($item->withdrawnVid !== NULL) {
@@ -243,7 +409,7 @@ final class Dispatcher {
     // From half a minute up to an hour. Random, so that documents which failed
     // together do not all return together.
     $delay = min(30 * 2 ** ($attempts - 1), 3600);
-    $this->outbox->advance($item, $item->phase, $attempts, random_int(intdiv($delay, 2), $delay), error_code: $error_code);
+    $this->outbox->advance($item, $item->phase, $attempts, random_int(intdiv($delay, 2), $delay), error_code: $error_code, warnings: $item->warnings);
   }
 
   /**
@@ -262,10 +428,13 @@ final class Dispatcher {
   }
 
   /**
-   * Asks often at first, then once every five minutes.
+   * Asks often at first, then every five minutes at most.
+   *
+   * Random, like the delay after a failure.
    */
   private function pollDelay(int $attempts): int {
-    return min(5 * 2 ** min($attempts, 6), 300);
+    $delay = min(5 * 2 ** min($attempts, 6), 300);
+    return random_int(intdiv($delay, 2), $delay);
   }
 
 }

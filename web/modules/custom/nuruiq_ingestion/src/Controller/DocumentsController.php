@@ -13,6 +13,7 @@ use Drupal\Core\Link;
 use Drupal\Core\Url;
 use Drupal\nuruiq_core\Processing\ProcessingStatus;
 use Drupal\nuruiq_ingestion\Explanation;
+use Drupal\nuruiq_ingestion\Figures;
 use Drupal\nuruiq_ingestion\Outbox;
 use Drupal\nuruiq_ingestion\Phase;
 use Symfony\Component\HttpFoundation\Request;
@@ -28,6 +29,7 @@ final class DocumentsController extends ControllerBase {
     private readonly Connection $database,
     private readonly DateFormatterInterface $dateFormatter,
     private readonly Outbox $outbox,
+    private readonly Figures $figures,
   ) {}
 
   /**
@@ -112,10 +114,13 @@ final class DocumentsController extends ControllerBase {
     $query = $query->orderBy('s.changed', 'DESC')->orderBy('n.nid', 'DESC')->extend(PagerSelectExtender::class);
     assert($query instanceof PagerSelectExtender);
     $rows = [];
-    foreach ($query->limit(self::PER_PAGE)->execute() as $document) {
+    $documents = $query->limit(self::PER_PAGE)->execute()->fetchAll();
+    $figures = $this->figures->counts(array_map(static fn (\stdClass $document): int => (int) $document->nid, $documents));
+    foreach ($documents as $document) {
       $rows[] = [
         Link::createFromRoute($document->title, 'entity.node.canonical', ['node' => $document->nid]),
         ProcessingStatus::from($document->processing_status)->label(),
+        $this->figuresLink((int) $document->nid, $figures[(int) $document->nid] ?? []),
         ['data' => $this->explanation($document)],
         $this->t('@time ago', ['@time' => $this->dateFormatter->formatTimeDiffSince((int) $document->changed, ['granularity' => 1])]),
         ['data' => $this->operations($document)],
@@ -126,6 +131,7 @@ final class DocumentsController extends ControllerBase {
       '#header' => [
         $this->t('Document'),
         $this->t('Status'),
+        $this->t('Figures'),
         $this->t('What to know'),
         $this->t('Changed'),
         $this->t('Operations'),
@@ -133,6 +139,19 @@ final class DocumentsController extends ControllerBase {
       '#rows' => $rows,
       '#empty' => $status ? $this->t('No document has this status.') : $this->t('No documents yet. They appear here once they are published with a file.'),
     ];
+  }
+
+  /**
+   * Leads to the figures of a document, and says how many wait for a person.
+   */
+  private function figuresLink(int $nid, array $counts): Link|string {
+    if (!$counts) {
+      return '';
+    }
+    $text = isset($counts['needs_review'])
+      ? $this->t('@count to check', ['@count' => $counts['needs_review']])
+      : $this->t('@count checked', ['@count' => array_sum($counts)]);
+    return Link::createFromRoute($text, 'nuruiq_ingestion.figures', ['node' => $nid]);
   }
 
   /**

@@ -9,6 +9,8 @@ use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\IntegrityConstraintViolationException;
 use Drupal\nuruiq_core\Processing\ProcessingStatus;
 use Drupal\nuruiq_core\Processing\ProcessingStatusRepository;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * Remembers which documents the engine has to hear about.
@@ -27,6 +29,9 @@ final class Outbox {
     private readonly Connection $database,
     private readonly TimeInterface $time,
     private readonly ProcessingStatusRepository $status,
+    private readonly Figures $figures,
+    #[Autowire(service: 'logger.channel.default')]
+    private readonly LoggerInterface $logger,
   ) {}
 
   /**
@@ -157,8 +162,16 @@ final class Outbox {
       if ($token !== NULL) {
         $query->condition('token', $token);
       }
-      if ($query->execute() && !$deleted) {
-        $this->status->set($nid, $vid, ProcessingStatus::Removing);
+      if ($query->execute()) {
+        // What was found in it is withdrawn as well.
+        if (!$this->figures->replace($nid, $vid, [])) {
+          $this->warn($nid, 'decisions_lost');
+          // Soon nothing here remembers the document.
+          $this->logger->warning('Document @nid was withdrawn before the engine heard what people decided about its figures. These decisions are lost.', ['@nid' => $nid]);
+        }
+        if (!$deleted) {
+          $this->status->set($nid, $vid, ProcessingStatus::Removing);
+        }
       }
     }
     catch (\Exception $exception) {
@@ -216,10 +229,10 @@ final class Outbox {
    */
   public function due(int $limit): array {
     $query = $this->database->select(self::TABLE, 'o')
-      ->fields('o', ['nid', 'uuid', 'vid', 'token', 'phase', 'attempts', 'correlation_id', 'withdrawn_vid']);
+      ->fields('o', ['nid', 'uuid', 'vid', 'token', 'phase', 'attempts', 'correlation_id', 'withdrawn_vid', 'warnings']);
     $query->addExpression('CASE WHEN withdrawn_vid IS NULL THEN 1 ELSE 0 END', 'turn');
     $rows = $query
-      ->condition('phase', [Phase::Remove->value, Phase::Send->value, Phase::Reprocess->value, Phase::Poll->value], 'IN')
+      ->condition('phase', [Phase::Done->value, Phase::Failed->value], 'NOT IN')
       ->condition('next_attempt', $this->time->getCurrentTime(), '<=')
       ->orderBy('turn')
       ->orderBy('next_attempt')
@@ -228,7 +241,7 @@ final class Outbox {
       ->execute();
     $items = [];
     foreach ($rows as $row) {
-      $items[] = new OutboxItem((int) $row->nid, $row->uuid, (int) $row->vid, $row->token, Phase::from($row->phase), (int) $row->attempts, $row->correlation_id, $row->withdrawn_vid === NULL ? NULL : (int) $row->withdrawn_vid);
+      $items[] = new OutboxItem((int) $row->nid, $row->uuid, (int) $row->vid, $row->token, Phase::from($row->phase), (int) $row->attempts, $row->correlation_id, $row->withdrawn_vid === NULL ? NULL : (int) $row->withdrawn_vid, $this->split($row->warnings));
     }
     return $items;
   }
@@ -317,6 +330,97 @@ final class Outbox {
       throw $exception;
     }
     return (bool) $updated;
+  }
+
+  /**
+   * Writes down what a person decided about figures, and has it passed on.
+   *
+   * If the engine refused an earlier decision, this one waits behind it until
+   * somebody starts over: the same request would be refused again.
+   *
+   * @param int $nid
+   *   The node ID.
+   * @param int $vid
+   *   The revision that the person looked at.
+   * @param int[] $ids
+   *   The figures.
+   * @param string $decision
+   *   Either "confirmed" or "rejected".
+   * @param string $reviewer
+   *   The UUID of the user.
+   *
+   * @return int
+   *   For how many figures it counts. None if the document is read again.
+   */
+  public function review(int $nid, int $vid, array $ids, string $decision, string $reviewer): int {
+    $transaction = $this->database->startTransaction();
+    try {
+      $is_open = $this->database->update(self::TABLE)
+        ->fields([
+          'token' => $this->newToken(),
+          'phase' => Phase::Review->value,
+          'attempts' => 0,
+          'next_attempt' => $this->time->getCurrentTime(),
+        ])
+        ->condition('nid', $nid)
+        ->condition('vid', $vid)
+        ->condition('phase', [Phase::Done->value, Phase::Review->value], 'IN')
+        ->execute();
+      // The update locked the row, so the warnings cannot change now.
+      if ($is_open && in_array('decisions_refused', $this->warnings($nid), TRUE)) {
+        $this->database->update(self::TABLE)->fields(['phase' => Phase::Done->value])->condition('nid', $nid)->execute();
+      }
+      return $is_open ? $this->figures->decide($nid, $vid, $ids, $decision, $reviewer) : 0;
+    }
+    catch (\Exception $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
+   * Adds a warning to the result for a document.
+   */
+  public function warn(int $nid, string $code): void {
+    $this->database->update(self::TABLE)
+      ->fields(['warnings' => implode(',', array_unique([...$this->warnings($nid), $code]))])
+      ->condition('nid', $nid)
+      ->execute();
+  }
+
+  /**
+   * Whether people can decide about the figures of a document now.
+   */
+  public function mayReview(int $nid): bool {
+    return in_array($this->field($nid, 'phase'), [Phase::Done->value, Phase::Review->value], TRUE);
+  }
+
+  /**
+   * Returns the codes of what to know about the result for a document.
+   *
+   * @return string[]
+   *   The codes.
+   */
+  public function warnings(int $nid): array {
+    return $this->split($this->field($nid, 'warnings') ?? '');
+  }
+
+  /**
+   * Reads one column of the row of a document.
+   */
+  private function field(int $nid, string $name): ?string {
+    $value = $this->database->select(self::TABLE, 'o')->fields('o', [$name])->condition('nid', $nid)->execute()->fetchField();
+    return is_string($value) ? $value : NULL;
+  }
+
+  /**
+   * Reads a list of codes.
+   *
+   * @return string[]
+   *   The codes.
+   */
+  private function split(string $codes): array {
+    return array_values(array_filter(explode(',', $codes)));
   }
 
   /**

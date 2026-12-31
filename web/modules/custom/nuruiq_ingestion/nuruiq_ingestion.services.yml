@@ -1,6 +1,7 @@
 services:
   _defaults:
     autowire: true
+  Drupal\nuruiq_ingestion\Figures: ~
   Drupal\nuruiq_ingestion\Outbox: ~
   Drupal\nuruiq_ingestion\EngineClient: ~
   Drupal\nuruiq_ingestion\DocumentPayload: ~

@@ -572,7 +572,7 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->answer($node, 'needs_review', 200, ['warnings' => $warnings]);
     $this->dispatch(10);
     $this->assertStatus('needs_review', $node);
-    $this->assertSame(['done', NULL, NULL, 'shifted_text,hidden_text'], $outcome());
+    $this->assertSame(['done', NULL, NULL, 'shifted_text,hidden_text,figures_not_searched'], $outcome());
   }
 
   /**

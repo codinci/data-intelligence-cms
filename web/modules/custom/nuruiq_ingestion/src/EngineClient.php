@@ -82,6 +82,38 @@ final class EngineClient {
   }
 
   /**
+   * Asks for one page of the figures in a document.
+   */
+  public function figures(string $uuid, string $status, int $after, string $correlation_id): EngineResponse {
+    return $this->post("/v1/documents/$uuid/observations/search", $correlation_id, [
+      'status' => $status,
+      'after' => $after,
+      'limit' => 100,
+    ]);
+  }
+
+  /**
+   * Passes on what a person decided about some figures.
+   */
+  public function review(string $uuid, FigureDecision $decision, string $correlation_id): EngineResponse {
+    return $this->post("/v1/documents/$uuid/observations/review", $correlation_id, [
+      'decision_id' => $decision->uuid,
+      'ids' => $decision->ids,
+      'decision' => $decision->decision,
+      'reviewer' => $decision->reviewer,
+    ]);
+  }
+
+  /**
+   * Sends one signed request with a JSON body.
+   */
+  private function post(string $path, string $correlation_id, array $body): EngineResponse {
+    return $this->request('POST', $path, $correlation_id, Utils::streamFor(Json::encode($body)), [
+      'Content-Type' => 'application/json',
+    ]);
+  }
+
+  /**
    * Sends one signed request.
    */
   private function request(string $method, string $path, string $correlation_id, StreamInterface $body, array $headers = []): EngineResponse {

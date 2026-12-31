@@ -1,3 +1,6 @@
 process documents again:
   title: 'Process documents again'
   description: 'Have the engine read a published document once more. What it found before is replaced.'
+review figures:
+  title: 'Review figures'
+  description: 'Confirm or reject figures that the engine found in documents.'
