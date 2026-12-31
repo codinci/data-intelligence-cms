@@ -66,6 +66,13 @@ final readonly class EngineResponse {
   }
 
   /**
+   * Whether the engine will never take a decision, because its figures changed.
+   */
+  public function isOutdated(): bool {
+    return $this->code === 409 || $this->code === 422 || $this->errorCode() === 'unknown_document';
+  }
+
+  /**
    * Returns one page of figures, with what the CMS needs of them.
    *
    * @param string $asked
@@ -74,7 +81,7 @@ final readonly class EngineResponse {
    *   The last figure of the page before.
    *
    * @return array[]|null
-   *   The figures, or nothing if the answer makes no sense.
+   *   The figures by ID, or nothing if the answer makes no sense.
    */
   public function figures(string $asked, int $after): ?array {
     $figures = [];
@@ -93,7 +100,7 @@ final readonly class EngineResponse {
           $conflicts[$conflict['document_uuid']][] = $conflict['id'];
         }
       }
-      $figures[] = [
+      $figures[$id] = [
         'id' => $id,
         'status' => $asked,
         'headings' => array_values(array_filter(is_array($item['headings'] ?? NULL) ? $item['headings'] : [], is_string(...))),
@@ -108,7 +115,8 @@ final readonly class EngineResponse {
     }
     // Otherwise the same page could come forever.
     $next = $this->data['next'] ?? NULL;
-    return $next === NULL || ($figures && $next === $last) ? $figures : NULL;
+    $is_last = $next === NULL && array_key_exists('next', $this->data);
+    return $is_last || ($figures && $next === $last) ? $figures : NULL;
   }
 
   /**

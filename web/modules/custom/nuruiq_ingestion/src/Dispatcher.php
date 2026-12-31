@@ -89,11 +89,13 @@ final class Dispatcher {
         return;
       }
       if ($item->phase === Phase::Send || $item->phase === Phase::Reprocess) {
-        // While the engine still has the figures that they are about. If it
-        // refuses them, the page asks people to look again.
+        // While the engine still has the figures that they are about. If they
+        // are outdated already, the page asks people to look again.
         $response = $this->passOn($item, $node);
-        if ($response?->mayPass()) {
-          $this->retryOrFail($item, $response->errorCode());
+        if ($response && !$response->isOutdated()) {
+          $response->mayPass()
+            ? $this->retryOrFail($item, $response->errorCode())
+            : $this->fail($item, $response->errorCode());
           return;
         }
       }
@@ -250,6 +252,7 @@ final class Dispatcher {
     // If there are too many, those are missing that need nobody.
     foreach (Figures::STATUSES as $status) {
       $after = 0;
+      $number = 0;
       do {
         // One document can take more requests than the lock allows for.
         if (!$this->lock->acquire(self::LOCK, self::LOCK_SECONDS)) {
@@ -260,20 +263,23 @@ final class Dispatcher {
           $this->withoutFigures($item, $response);
           return;
         }
-        $revision = $response->data['revision_id'] ?? NULL;
         $found = $response->figures($status, $after);
-        if (($response->data['document_uuid'] ?? NULL) !== $node->uuid() || !is_int($revision) || $found === NULL || ++$pages > self::MAX_PAGES) {
+        $after = $response->data['next'] ?? NULL;
+        $number += count($found ?? []);
+        $is_right = $found !== NULL
+          && ($response->data['document_uuid'] ?? NULL) === $node->uuid()
+          // The engine has just said that it is done with this one.
+          && ($response->data['revision_id'] ?? NULL) === $item->vid
+          && !array_intersect_key($figures, $found)
+          && $response->hasCounts()
+          && ($after !== NULL || $number === $response->data['counts'][$status])
+          && ++$pages <= self::MAX_PAGES;
+        if (!$is_right) {
+          // Asking again would give the same. A person can start over.
           $this->finish($item, [], [...$item->warnings, 'figures_unavailable']);
           return;
         }
-        if ($revision !== $item->vid) {
-          // Slower each time, in case the engine contradicts itself.
-          $attempts = $item->attempts + 1;
-          $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), warnings: $warnings);
-          return;
-        }
-        $after = $response->data['next'] ?? NULL;
-        array_push($figures, ...$found);
+        $figures += $found;
         if (count($figures) > Figures::MAX || ($after !== NULL && count($figures) === Figures::MAX)) {
           $figures = array_slice($figures, 0, Figures::MAX);
           $warnings[] = 'figures_truncated';
@@ -289,18 +295,23 @@ final class Dispatcher {
    */
   private function review(OutboxItem $item, NodeInterface $node): void {
     $response = $this->passOn($item, $node);
+    $warnings = array_diff($item->warnings, ['decisions_refused']);
     if (!$response) {
-      $this->outbox->advance($item, Phase::Done, warnings: $item->warnings);
-    }
-    elseif ($response->code === 409 || $response->code === 422) {
-      $this->outbox->advance($item, Phase::Figures, warnings: $item->warnings);
+      $this->outbox->advance($item, Phase::Done, warnings: $warnings);
     }
     elseif ($response->errorCode() === 'unknown_document') {
       $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
     }
-    else {
-      // Also if it refuses the key: what people decided must not get lost.
+    elseif ($response->isOutdated()) {
+      $this->outbox->advance($item, Phase::Figures, warnings: $warnings);
+    }
+    elseif ($response->mayPass()) {
       $this->retryOrFail($item, $response->errorCode());
+    }
+    else {
+      // As with a wrong key. The decisions stay until somebody starts over.
+      $warnings[] = 'decisions_refused';
+      $this->outbox->advance($item, Phase::Done, error_code: $response->errorCode(), warnings: $warnings);
     }
   }
 
@@ -308,14 +319,20 @@ final class Dispatcher {
    * Tells the engine what people decided, in the order in which they did.
    *
    * @return \Drupal\nuruiq_ingestion\EngineResponse|null
-   *   The answer if it was not a success.
+   *   The answer if one was not a success.
    */
   private function passOn(OutboxItem $item, NodeInterface $node): ?EngineResponse {
+    $outdated = NULL;
     foreach ($this->figures->pending($item->nid) as $decision) {
       if (!$this->lock->acquire(self::LOCK, self::LOCK_SECONDS)) {
         return new EngineResponse(0);
       }
       $response = $this->engine->review((string) $node->uuid(), $decision, $item->correlationId);
+      if ($response->isOutdated()) {
+        // The others can be about figures that are still there.
+        $outdated = $response;
+        continue;
+      }
       if ($response->code !== 200) {
         return $response;
       }
@@ -324,7 +341,7 @@ final class Dispatcher {
       }
       $this->figures->decided($item->nid, $decision);
     }
-    return NULL;
+    return $outdated;
   }
 
   /**

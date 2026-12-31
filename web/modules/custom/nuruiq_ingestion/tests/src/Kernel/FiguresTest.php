@@ -147,16 +147,24 @@ final class FiguresTest extends ExportedConfigTestBase {
   }
 
   /**
+   * Describes a page of figures as the engine does. All of them are on it.
+   */
+  private static function listing(NodeInterface $node, array $figures, ?int $next = NULL, array $counts = []): array {
+    return [
+      'document_uuid' => $node->uuid(),
+      'revision_id' => (int) $node->getRevisionId(),
+      'counts' => $counts + array_count_values(array_column($figures, 'status')) + array_fill_keys(Figures::STATUSES, 0),
+      'items' => $figures,
+      'next' => $next,
+    ];
+  }
+
+  /**
    * Queues the figures of a document, one page for each status.
    */
   private function answerFigures(NodeInterface $node, array $figures): void {
     foreach (Figures::STATUSES as $status) {
-      $this->answer([
-        'document_uuid' => $node->uuid(),
-        'revision_id' => (int) $node->getRevisionId(),
-        'items' => array_values(array_filter($figures, static fn (array $figure): bool => $figure['status'] === $status)),
-        'next' => NULL,
-      ]);
+      $this->answer(self::listing($node, array_values(array_filter($figures, static fn (array $figure): bool => $figure['status'] === $status))));
     }
   }
 
@@ -270,14 +278,13 @@ final class FiguresTest extends ExportedConfigTestBase {
   public function testFiguresAreCopiedAndShown(): void {
     $node = $this->createDocument();
     $this->answerDone($node, warnings: ['figures_incomplete']);
-    $page = ['document_uuid' => $node->uuid(), 'revision_id' => (int) $node->getRevisionId()];
-    $this->answer($page + ['items' => [self::figure(3)], 'next' => 3]);
+    $this->answer(self::listing($node, [self::figure(3)], 3, ['needs_review' => 2]));
     $hostile = self::figure(8, more: ['quote' => '<b>8</b>', 'period' => NULL]);
-    $this->answer($page + ['items' => [$hostile], 'next' => NULL]);
+    $this->answer(self::listing($node, [$hostile], counts: ['needs_review' => 2]));
     $large = self::figure(6, 'accepted', ['value' => '12345678.0125']);
-    $this->answer($page + ['items' => [self::figure(5, 'accepted'), $large], 'next' => NULL]);
-    $this->answer($page + ['items' => [], 'next' => NULL]);
-    $this->answer($page + ['items' => [], 'next' => NULL]);
+    $this->answer(self::listing($node, [self::figure(5, 'accepted'), $large]));
+    $this->answer(self::listing($node, []));
+    $this->answer(self::listing($node, []));
     $this->dispatch();
     $this->dispatch();
 
@@ -358,6 +365,24 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->dispatch();
     $this->assertSame(['needs_review' => 1], $this->counts($node));
     $this->assertStringContainsString('Some decisions about figures were lost', $this->page('editor', $node));
+  }
+
+  /**
+   * An outdated decision does not hold up the others.
+   */
+  public function testOneOutdatedDecision(): void {
+    $node = $this->createWithFigures([self::figure(1), self::figure(2)]);
+    $editor = $this->accountWithRole('editor');
+    $this->decide($editor, $node, [1], 'confirmed');
+    $this->decide($editor, $node, [2], 'rejected');
+    $this->answer(['type' => 'urn:nuruiq:problem:observations_changed'], 409);
+    $this->answer(['counts' => self::COUNTS]);
+    $this->dispatch();
+    $this->answerFigures($node, [self::figure(2, 'rejected'), self::figure(3)]);
+    $this->dispatch();
+    $this->assertSame(['confirmed', 'rejected'], array_column($this->bodies('/review'), 'decision'));
+    $this->assertSame(['needs_review' => 1, 'rejected' => 1], $this->counts($node));
+    $this->assertSame(['decisions_lost'], $this->warnings($node));
   }
 
   /**
@@ -454,10 +479,25 @@ final class FiguresTest extends ExportedConfigTestBase {
   public function testDecisionsSurviveRefusal(): void {
     $node = $this->createWithFigures([self::figure(1)]);
     $this->decide($this->accountWithRole('editor'), $node, [1], 'rejected');
-    $this->answer(['type' => 'urn:nuruiq:problem:unauthorized'], 401);
+    $refusal = ['type' => 'urn:nuruiq:problem:unauthorized'];
+    $this->answer($refusal, 401);
     $this->dispatch();
+    // The same request would be refused again.
+    $this->dispatch(86400);
+    $this->assertCount(1, $this->bodies('/review'));
+    $this->assertStringContainsString('The engine refused what people decided', $this->page('editor', $node));
+    // Not even then is the document read again before the decision is through.
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answer($refusal, 401);
+    $this->dispatch();
+    $this->assertStringContainsString('Processing the document failed.', $this->page('editor', $node));
+    $this->assertSame(['rejected' => 1], $this->counts($node));
+    $this->container->get(Outbox::class)->retry((int) $node->id());
     $this->answer(['counts' => self::COUNTS]);
-    $this->dispatch(3600);
+    $this->answerDone($node);
+    $this->dispatch();
+    $this->answerFigures($node, [self::figure(4, 'rejected')]);
+    $this->dispatch();
     $this->assertSame(['rejected' => 1], $this->counts($node));
     $this->assertSame([], $this->warnings($node));
   }
@@ -467,15 +507,13 @@ final class FiguresTest extends ExportedConfigTestBase {
    */
   public function testInvalidAnswers(): void {
     $node = $this->createDocument();
-    $right = [
-      'document_uuid' => $node->uuid(),
-      'revision_id' => (int) $node->getRevisionId(),
-      'items' => [self::figure(3)],
-      'next' => NULL,
-    ];
+    $right = self::listing($node, [self::figure(3)]);
     foreach ([
       ['document_uuid' => '00000000-0000-4000-8000-000000000000'],
       ['revision_id' => NULL],
+      ['revision_id' => 1000],
+      ['counts' => NULL],
+      ['counts' => ['needs_review' => 2] + $right['counts']],
       ['items' => [['id' => 'x']]],
       ['items' => [self::figure(3, 'accepted')]],
       ['items' => [self::figure(3), self::figure(3)]],
@@ -493,14 +531,22 @@ final class FiguresTest extends ExportedConfigTestBase {
       $this->assertCount(0, $this->engine);
       $this->container->get(Outbox::class)->retry((int) $node->id());
     }
-    // An engine that contradicts itself is asked less and less often.
+    // Without "next", nobody knows whether there is more.
     $this->answerDone($node);
     $this->dispatch();
-    $this->answer(['revision_id' => 1000] + $right);
+    $this->answer(array_diff_key($right, ['next' => 0]));
     $this->dispatch();
-    $sent = count($this->sent);
+    $this->assertSame(['figures_unavailable'], $this->warnings($node));
+    // One figure cannot have two statuses.
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answerDone($node);
     $this->dispatch();
-    $this->assertCount($sent, $this->sent);
+    $this->answer($right);
+    $this->answer(self::listing($node, [self::figure(3, 'accepted')]));
+    $this->dispatch();
+    $this->assertSame(['figures_unavailable'], $this->warnings($node));
+    $this->dispatch(86400);
+    $this->assertCount(0, $this->engine);
   }
 
   /**
@@ -636,12 +682,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $node = $this->createDocument();
     $this->answerDone($node);
     for ($start = 1; $start <= Figures::MAX; $start += 100) {
-      $this->answer([
-        'document_uuid' => $node->uuid(),
-        'revision_id' => (int) $node->getRevisionId(),
-        'items' => array_map(self::figure(...), range($start, $start + 99)),
-        'next' => $start + 99,
-      ]);
+      $this->answer(self::listing($node, array_map(self::figure(...), range($start, $start + 99)), $start + 99));
     }
     $this->dispatch();
     $this->dispatch();

@@ -169,7 +169,9 @@ final class FiguresForm extends FormBase {
       }
     }
     if (!$this->outbox->mayReview($nid)) {
-      $lines[] = $this->t('The document is being read. Its figures can be checked after that.');
+      $lines[] = in_array($nid, $this->outbox->failed(), TRUE)
+        ? $this->t('Processing the document failed. Its figures can be checked once that works.')
+        : $this->t('The document is being read. Its figures can be checked after that.');
     }
     elseif (!$counts && !$lines) {
       $lines[] = $this->t('No figures were found in this document.');

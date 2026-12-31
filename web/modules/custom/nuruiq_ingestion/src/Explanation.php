@@ -45,6 +45,7 @@ final class Explanation {
       'figures_not_searched',
       'domain_unsupported',
       'decisions_lost',
+      'decisions_refused',
     ], TRUE);
   }
 
@@ -116,6 +117,7 @@ final class Explanation {
       'figures_unavailable' => new TranslatableMarkup('The figures could not be loaded. Process the document again.'),
       'figures_not_searched' => new TranslatableMarkup('Nobody has looked for figures in this document yet. Process it again.'),
       'domain_unsupported' => new TranslatableMarkup('Nobody has defined yet which figures to look for in this domain.'),
+      'decisions_refused' => new TranslatableMarkup('The engine refused what people decided about figures. Nothing is lost. Tell an administrator, and process the document again after that.'),
       'decisions_lost' => new TranslatableMarkup('Some decisions about figures were lost, because the document was read again. Please check the figures.'),
       default => new TranslatableMarkup('Something else to check: @code', ['@code' => $code]),
     };
