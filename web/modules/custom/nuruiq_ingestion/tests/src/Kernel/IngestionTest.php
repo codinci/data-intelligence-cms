@@ -20,6 +20,7 @@ use Drupal\nuruiq_ingestion\RequestSigner;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\Tests\nuruiq_core\Kernel\ExportedConfigTestBase;
 use Drupal\TestTools\Attribute\ShareEnvironment;
+use Drupal\user\Entity\User;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Handler\MockHandler;
@@ -191,6 +192,7 @@ final class IngestionTest extends ExportedConfigTestBase {
       'bundle' => 'research_report',
       'title' => 'Test report',
       'access_level' => 'public',
+      'owner' => User::load(1)?->uuid(),
       'language' => $node->get('field_document_language')->value,
       'licence' => 'unknown',
       'publication_date' => '2025-06-01',
@@ -214,6 +216,48 @@ final class IngestionTest extends ExportedConfigTestBase {
     $this->assertStatus('completed', $node);
     $this->assertStringEndsWith('/v1/documents/' . $node->uuid() . '/status', (string) $this->request(2)->getUri());
     $this->assertSame(0, $this->dispatch(86400));
+  }
+
+  /**
+   * The engine learns whose a document is, also when only that changes.
+   */
+  public function testOwner(): void {
+    $author = $this->accountWithRole('researcher');
+    $node = $this->createDocument('published', 'restricted', ['uid' => $author->id()]);
+    $this->sendAndFinish($node);
+    $this->assertSame([$author->uuid()], $this->owners());
+
+    // After an update of the site, for documents from before.
+    require_once $this->root . '/modules/custom/nuruiq_ingestion/nuruiq_ingestion.install';
+    nuruiq_ingestion_update_11004();
+    $this->sendAndFinish($node);
+
+    // No new revision, as when an account is cancelled and its content kept.
+    $node->setNewRevision(FALSE);
+    $node->setOwnerId(0)->save();
+    $this->sendAndFinish($node);
+    $this->assertSame([$author->uuid(), $author->uuid(), NULL], $this->owners());
+  }
+
+  /**
+   * Sends a document that the engine has read already or reads at once.
+   */
+  private function sendAndFinish(NodeInterface $node): void {
+    $this->answer($node, 'completed');
+    $this->assertSame(1, $this->dispatch());
+  }
+
+  /**
+   * Returns the owner in each registration that was sent.
+   */
+  private function owners(): array {
+    $owners = [];
+    foreach ($this->sent as $sent) {
+      if (preg_match('/^\{.*\}\r$/m', (string) $sent['request']->getBody(), $match)) {
+        $owners[] = Json::decode($match[0])['owner'];
+      }
+    }
+    return $owners;
   }
 
   /**

@@ -25,8 +25,8 @@ COPY composer.json composer.lock ./
 FROM base AS prod
 RUN composer install --no-dev --no-interaction --no-progress --optimize-autoloader --classmap-authoritative
 COPY . .
-RUN mkdir -p web/sites/default/files /var/private; \
-    chown -R www-data:www-data web/sites/default /var/private
+RUN mkdir -p web/sites/default/files /var/private /var/keys; \
+    chown -R www-data:www-data web/sites/default /var/private /var/keys
 USER www-data
 EXPOSE 8080
 ENTRYPOINT ["/bin/sh", "/opt/cms/docker/entrypoint.sh"]
@@ -36,8 +36,8 @@ CMD ["apache2-foreground"]
 FROM base AS dev
 RUN composer install --no-interaction --no-progress
 COPY . .
-RUN mkdir -p web/sites/default/files /var/private; \
-    chown -R www-data:www-data web/sites/default config /var/private
+RUN mkdir -p web/sites/default/files /var/private /var/keys; \
+    chown -R www-data:www-data web/sites/default config /var/private /var/keys
 USER www-data
 EXPOSE 8080
 ENTRYPOINT ["/bin/sh", "/opt/cms/docker/entrypoint.sh"]

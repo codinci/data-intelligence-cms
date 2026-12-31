@@ -55,6 +55,9 @@ final class DocumentPayload {
       'title' => $node->label(),
       // The rule that guards the page also decides what the engine is told.
       'access_level' => DocumentGrants::isPublic($node) ? 'public' : 'restricted',
+      // Authors may read what they wrote. Documents of a deleted account belong
+      // to the anonymous user, and so to nobody.
+      'owner' => $node->getOwnerId() > 0 ? $node->getOwner()->uuid() : NULL,
       'language' => $node->get('field_document_language')->value,
       'licence' => $node->get('field_licence')->value,
       'publication_date' => $node->get('field_publication_date')->value,

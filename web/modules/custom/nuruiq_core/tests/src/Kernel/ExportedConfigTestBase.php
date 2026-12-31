@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\nuruiq_core\Kernel;
 
+use Drupal\Core\Config\Entity\ConfigEntityStorageInterface;
 use Drupal\Core\Config\FileStorage;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\StreamWrapper\PrivateStream;
@@ -30,6 +31,7 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     'block',
     'breakpoint',
     'ckeditor5',
+    'consumers',
     'content_moderation',
     'contextual',
     'datetime',
@@ -39,6 +41,7 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     'field',
     'file',
     'filter',
+    'image',
     'jsonapi',
     'layout_builder',
     'layout_discovery',
@@ -49,11 +52,13 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     'node',
     'nuruiq_core',
     'nuruiq_ingestion',
+    'nuruiq_portal',
     'options',
     'page_cache',
     'path',
     'path_alias',
     'serialization',
+    'simple_oauth',
     'system',
     'taxonomy',
     'text',
@@ -74,6 +79,8 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     'field_config' => ['id', 'field.field.'],
     'workflow' => ['id', 'workflows.workflow.'],
     'user_role' => ['id', 'user.role.'],
+    'oauth2_token_type' => ['id', 'simple_oauth.oauth2_token.bundle.'],
+    'oauth2_scope' => ['id', 'simple_oauth.oauth2_scope.'],
   ];
 
   /**
@@ -100,7 +107,17 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
    */
   protected function setUpEnvironment(): void {
     parent::setUpEnvironment();
-    foreach (['user', 'file', 'node', 'taxonomy_term', 'content_moderation_state', 'path_alias', 'menu_link_content'] as $type) {
+    foreach ([
+      'user',
+      'file',
+      'node',
+      'taxonomy_term',
+      'content_moderation_state',
+      'path_alias',
+      'menu_link_content',
+      'consumer',
+      'oauth2_token',
+    ] as $type) {
       $this->installEntitySchema($type);
     }
     $this->installSchema('dblog', ['watchdog']);
@@ -113,6 +130,7 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     $sync = $this->exportedConfig();
     foreach (self::CONFIG_ENTITIES as $entity_type => [$id_key, $prefix]) {
       $storage = $this->container->get('entity_type.manager')->getStorage($entity_type);
+      assert($storage instanceof ConfigEntityStorageInterface);
       foreach ($sync->listAll($prefix) as $name) {
         $values = $sync->read($name);
         if (!$storage->load($values[$id_key])) {
@@ -120,6 +138,7 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
         }
       }
     }
+    $this->config('simple_oauth.settings')->setData($sync->read('simple_oauth.settings'))->save();
     // Claim uid 1, which would otherwise bypass access checks in tests.
     User::create(['name' => 'root'])->save();
   }

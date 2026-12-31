@@ -5,6 +5,8 @@
  * Install hooks for NuruIQ Core.
  */
 
+use Drupal\user\Entity\User;
+
 /**
  * Implements hook_schema().
  */
@@ -28,4 +30,16 @@ function nuruiq_core_schema(): array {
       'indexes' => ['status_changed' => ['status', 'changed']],
     ],
   ];
+}
+
+/**
+ * Gives user 1 the role that says what it could always do.
+ *
+ * It has no special rights any more. See services.yml.
+ */
+function nuruiq_core_update_11001(): void {
+  $user = User::load(1);
+  if ($user && !$user->hasRole('administrator')) {
+    $user->addRole('administrator')->save();
+  }
 }

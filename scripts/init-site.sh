@@ -30,3 +30,9 @@ else
 fi
 
 dr nuruiq:seed
+
+if dr list --raw | grep -q '^nuruiq:portal '; then
+  dr nuruiq:portal
+else
+  echo "Nobody can sign in to the portal: this site lacks the module. Import config/sync, for example with 'dr config:import'." >&2
+fi

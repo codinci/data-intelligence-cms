@@ -5,6 +5,7 @@ module:
   block: 0
   breakpoint: 0
   ckeditor5: 0
+  consumers: 0
   content_moderation: 0
   contextual: 0
   datetime: 0
@@ -14,6 +15,7 @@ module:
   field: 0
   file: 0
   filter: 0
+  image: 0
   jsonapi: 0
   layout_builder: 0
   layout_discovery: 0
@@ -25,11 +27,13 @@ module:
   node: 0
   nuruiq_core: 0
   nuruiq_ingestion: 0
+  nuruiq_portal: 0
   options: 0
   page_cache: 0
   path: 0
   path_alias: 0
   serialization: 0
+  simple_oauth: 0
   system: 0
   taxonomy: 0
   text: 0

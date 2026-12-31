@@ -1,0 +1,16 @@
+uuid: 76404b2b-2e56-436b-8c77-9126e95e8bef
+langcode: en
+status: true
+dependencies: {  }
+id: portal_content
+name: 'portal:content'
+description: 'Read published documents.'
+grant_types:
+  authorization_code:
+    status: true
+    description: ''
+umbrella: false
+parent: portal
+granularity_id: permission
+granularity_configuration:
+  permission: 'access content'

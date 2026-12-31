@@ -1,0 +1,8 @@
+name: 'NuruIQ Portal'
+type: module
+description: 'Lets people sign in to the portal with their account here, and vouches for them to the engine.'
+package: NuruIQ
+core_version_requirement: ^11.5 || ^12
+dependencies:
+  - nuruiq_core:nuruiq_core
+  - simple_oauth:simple_oauth

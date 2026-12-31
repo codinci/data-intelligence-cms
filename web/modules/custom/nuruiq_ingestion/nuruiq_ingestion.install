@@ -192,3 +192,19 @@ function nuruiq_ingestion_update_11003(): void {
     \Drupal::service(Outbox::class)->retry((int) $nid);
   }
 }
+
+/**
+ * Tells the engine whose the documents are.
+ *
+ * They are only announced again. The engine has their files and reads none.
+ */
+function nuruiq_ingestion_update_11004(): void {
+  $rows = \Drupal::database()->select('nuruiq_outbox', 'o')
+    ->fields('o', ['nid', 'uuid', 'vid', 'correlation_id', 'token'])
+    // These are sent anyway, or removed.
+    ->condition('phase', ['send', 'remove'], 'NOT IN')
+    ->execute();
+  foreach ($rows->fetchAll() as $row) {
+    \Drupal::service(Outbox::class)->add((int) $row->nid, $row->uuid, (int) $row->vid, $row->correlation_id, $row->token);
+  }
+}

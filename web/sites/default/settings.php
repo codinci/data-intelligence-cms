@@ -52,4 +52,14 @@ $settings['nuruiq_engine'] = [
   'secret' => getenv('INGESTION_SECRET') ?: '',
 ];
 
+// People sign in to the portal with their account here. The reader secret signs
+// for the engine who they are; the portal must not have it.
+$settings['nuruiq_portal'] = [
+  'url' => getenv('PORTAL_PUBLIC_URL') ?: '',
+  'secret' => getenv('PORTAL_OAUTH_SECRET') ?: '',
+  'reader_secret' => getenv('READER_SECRET') ?: '',
+  // The paths in simple_oauth.settings point here too.
+  'keys' => '/var/keys',
+];
+
 $config['system.logging']['error_level'] = getenv('APP_ENV') === 'development' ? 'verbose' : 'hide';

@@ -1,4 +1,7 @@
 parameters:
+  # User 1 has the role of an administrator like anybody else. Otherwise its
+  # token from the portal could do everything, and not only read.
+  security.enable_super_user: false
   session.storage.options:
     gc_probability: 1
     gc_divisor: 100
