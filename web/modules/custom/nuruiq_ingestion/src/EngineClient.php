@@ -95,11 +95,12 @@ final class EngineClient {
   /**
    * Passes on what a person decided about some figures.
    */
-  public function review(string $uuid, array $ids, string $decision, string $reviewer, string $correlation_id): EngineResponse {
+  public function review(string $uuid, FigureDecision $decision, string $correlation_id): EngineResponse {
     return $this->post("/v1/documents/$uuid/observations/review", $correlation_id, [
-      'ids' => $ids,
-      'decision' => $decision,
-      'reviewer' => $reviewer,
+      'decision_id' => $decision->uuid,
+      'ids' => $decision->ids,
+      'decision' => $decision->decision,
+      'reviewer' => $decision->reviewer,
     ]);
   }
 

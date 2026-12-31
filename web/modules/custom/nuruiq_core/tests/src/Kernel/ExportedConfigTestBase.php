@@ -108,7 +108,7 @@ abstract class ExportedConfigTestBase extends KernelTestBase {
     $this->installSchema('file', ['file_usage']);
     $this->installSchema('user', ['users_data']);
     $this->installSchema('nuruiq_core', ['nuruiq_processing_status']);
-    $this->installSchema('nuruiq_ingestion', ['nuruiq_outbox', 'nuruiq_figure']);
+    $this->installSchema('nuruiq_ingestion', ['nuruiq_outbox', 'nuruiq_figure', 'nuruiq_figure_decision']);
 
     $sync = $this->exportedConfig();
     foreach (self::CONFIG_ENTITIES as $entity_type => [$id_key, $prefix]) {

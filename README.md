@@ -35,7 +35,7 @@ Changing anything published starts a new draft, which goes through review while 
 
 ## Figures
 
-The tab **Figures** of a published document lists what the engine found in it: value, unit, period, place, the original text, and what to check. An editor or reviewer confirms or rejects them. The decision counts here at once, and the worker passes it on. It is not taken while the document is being read, because the figures may change then.
+The tab **Figures** of a published document lists what the engine found in it: value, unit, period, place, the original text, and what to check. An editor or reviewer confirms or rejects them. The decision counts here at once, and the worker passes it on. It is not taken while the document is being read, because the figures may change then. Another document that says something else is named, if the reader may see it. Only the document that was read last names it, until the other one is read again.
 
 The page shows a copy of up to 2,000 figures. The engine stays the authority. Conflicts with other documents are as they were when the figures were fetched, and only name documents that the user may see.
 

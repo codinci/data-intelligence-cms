@@ -63,7 +63,10 @@ final class FiguresForm extends FormBase {
     $show = $asked === 'all' || in_array($asked, Figures::STATUSES, TRUE) ? $asked : NULL;
     // First what needs a person.
     $show ??= isset($counts['needs_review']) ? 'needs_review' : 'all';
-    $may_decide = $this->currentUser()->hasPermission('review figures') && $this->outbox->mayReview($nid);
+    // Once it is sent, the buttons have to be there, or nobody would tell that
+    // the figures changed in the meantime.
+    $is_sent = $this->getRequest()->isMethod('POST');
+    $may_decide = $this->currentUser()->hasPermission('review figures') && ($is_sent || $this->outbox->mayReview($nid));
 
     $form['#cache'] = ['max-age' => 0];
     $form['notes'] = $this->notes($nid, $counts);
@@ -74,6 +77,11 @@ final class FiguresForm extends FormBase {
     $rows = [];
     foreach ($this->figures->page($nid, $show === 'all' ? NULL : $show, self::PER_PAGE) as $id => $figure) {
       $rows[$id] = $this->row($node, $figure);
+      if ($may_decide) {
+        // Names the checkbox for screen readers.
+        $name = [self::amount($figure), $figure['measure'], ...$this->about($figure)];
+        $rows[$id]['title'] = ['data' => ['#title' => implode(', ', $name)]];
+      }
     }
     $form['figures'] = [
       '#type' => $may_decide ? 'tableselect' : 'table',
@@ -91,7 +99,7 @@ final class FiguresForm extends FormBase {
       '#validated' => TRUE,
     ];
     $form['pager'] = ['#type' => 'pager'];
-    if ($may_decide && $rows) {
+    if ($may_decide && ($rows || $is_sent)) {
       $form['actions'] = [
         '#type' => 'actions',
         '#attributes' => ['class' => ['nuruiq-figures-actions']],
@@ -202,10 +210,6 @@ final class FiguresForm extends FormBase {
    * Describes a figure. All of it is plain text, because it is from a file.
    */
   private function row(NodeInterface $node, array $figure): array {
-    $about = [
-      $figure['period'] ?? $this->t('No period'),
-      $figure['place'] ?? $figure['place_code'] ?? $this->t('No place'),
-    ];
     $where = [];
     if ($figure['headings']) {
       $where[] = implode(' › ', $figure['headings']);
@@ -218,25 +222,33 @@ final class FiguresForm extends FormBase {
     }
     $check = array_map(Explanation::doubt(...), $figure['doubts']);
     return [
-      // Names the checkbox for screen readers.
-      'title' => ['data' => ['#title' => self::amount($figure) . ', ' . $about[0]]],
       'figure' => ['data' => self::lines([
         ['strong', self::amount($figure)],
         ['div', $figure['measure']],
       ])],
-      'about' => ['data' => self::lines(array_map(static fn ($text): array => ['div', $text], $about))],
+      'about' => ['data' => self::lines(array_map(static fn ($text): array => ['div', $text], $this->about($figure)))],
       'source' => ['data' => self::lines([
         ['q', $figure['quote']],
         ['div', implode(', ', $where)],
       ])],
       'check' => ['data' => [
         self::lines(array_map(static fn ($text): array => ['div', $text], $check)),
-        $this->conflicts($node, $figure['conflicts']),
+        $figure['status'] === 'rejected' ? [] : $this->conflicts($node, $figure['conflicts']),
       ]],
       'status' => ['data' => self::lines([
         ['div', $this->status($figure['status'])],
         ['small', $figure['is_pending'] ? $this->t('Being saved') : ''],
       ])],
+    ];
+  }
+
+  /**
+   * Says when and where.
+   */
+  private function about(array $figure): array {
+    return [
+      $figure['period'] ?? $this->t('No period'),
+      $figure['place'] ?? $figure['place_code'] ?? $this->t('No place'),
     ];
   }
 
@@ -257,23 +269,26 @@ final class FiguresForm extends FormBase {
    */
   private function conflicts(NodeInterface $node, array $conflicts): array {
     $lines = [];
-    foreach ($conflicts as $conflict) {
-      $other = $this->entityRepository->loadEntityByUuid('node', $conflict['document_uuid']);
+    foreach ($conflicts as $uuid => $ids) {
+      $other = $this->entityRepository->loadEntityByUuid('node', (string) $uuid);
       if (!$other instanceof NodeInterface || !$other->access('view')) {
         continue;
       }
-      $value = self::amount($conflict);
       $is_same = $other->id() === $node->id();
-      $text = $is_same
-        ? $this->t('This document also says @value.', ['@value' => $value])
-        : $this->t('Another document says @value:', ['@value' => $value]) . ' ';
-      // Several rows can say the same.
-      $lines[$other->id() . ' ' . $value] = [
-        '#type' => 'html_tag',
-        '#tag' => 'div',
-        'text' => ['#plain_text' => $text],
-        'link' => $is_same ? [] : $other->toLink()->toRenderable(),
-      ];
+      // What this revision says now, because only that was checked.
+      foreach ($this->figures->current((int) $other->id(), (int) $other->getRevisionId(), $ids) as $figure) {
+        $value = self::amount($figure);
+        $text = $is_same
+          ? $this->t('This document also says @value.', ['@value' => $value])
+          : $this->t('Another document says @value:', ['@value' => $value]) . ' ';
+        // Several rows can say the same.
+        $lines[$other->id() . ' ' . $value] = [
+          '#type' => 'html_tag',
+          '#tag' => 'div',
+          'text' => ['#plain_text' => $text],
+          'link' => $is_same ? [] : $other->toLink()->toRenderable(),
+        ];
+      }
     }
     return array_values($lines);
   }

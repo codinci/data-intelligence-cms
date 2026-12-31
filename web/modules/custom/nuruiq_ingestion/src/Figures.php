@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\nuruiq_ingestion;
 
 use Drupal\Component\Serialization\Json;
+use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\PagerSelectExtender;
 
@@ -27,11 +28,15 @@ final class Figures {
   public const array STATUSES = ['needs_review', 'accepted', 'confirmed', 'rejected'];
 
   private const string TABLE = 'nuruiq_figure';
+  private const string DECISIONS = 'nuruiq_figure_decision';
+  // The engine takes no more in one request.
+  private const int BATCH = 100;
   // What a person decided counts, also before the engine knows it.
   private const string STATUS = 'COALESCE([f].[decision], [f].[status])';
 
   public function __construct(
     private readonly Connection $database,
+    private readonly UuidInterface $uuid,
   ) {}
 
   /**
@@ -50,7 +55,7 @@ final class Figures {
   public function replace(int $nid, int $vid, array $figures): bool {
     $transaction = $this->database->startTransaction();
     try {
-      $lost = (int) $this->database->select(self::TABLE, 'f')->condition('nid', $nid)->isNotNull('decision')->countQuery()->execute()->fetchField();
+      $lost = $this->database->delete(self::DECISIONS)->condition('nid', $nid)->execute();
       $this->database->delete(self::TABLE)->condition('nid', $nid)->execute();
       foreach (array_chunk($figures, 200) as $chunk) {
         $insert = $this->database->insert(self::TABLE)->fields(['nid', 'id', 'vid', 'status', 'data']);
@@ -116,61 +121,108 @@ final class Figures {
   }
 
   /**
+   * Returns the figures that contradict others, as they are now.
+   *
+   * A copied conflict can be about a figure that somebody rejected since, or
+   * that a newer edition no longer has. So only their IDs are used.
+   *
+   * @param int $nid
+   *   The document with those figures.
+   * @param int $vid
+   *   Its published revision. There is nothing if they are from another one.
+   * @param int[] $ids
+   *   The IDs of the figures.
+   *
+   * @return array[]
+   *   The figures that nobody rejected.
+   */
+  public function current(int $nid, int $vid, array $ids): array {
+    if (!$ids) {
+      return [];
+    }
+    $query = $this->database->select(self::TABLE, 'f')->fields('f', ['data'])
+      ->condition('f.nid', $nid)
+      ->condition('f.vid', $vid)
+      ->condition('f.id', $ids, 'IN')
+      ->where(self::STATUS . " <> 'rejected'");
+    $query->join('nuruiq_outbox', 'o', '[o].[nid] = [f].[nid] AND [o].[vid] = [f].[vid]');
+    return array_map(Json::decode(...), $query->orderBy('f.id')->execute()->fetchCol());
+  }
+
+  /**
    * Writes down what a person decided, for the worker to pass on.
+   *
+   * An earlier decision stays in the queue: the engine keeps all of them.
    *
    * @return int
    *   How many figures there were. Others may have changed in the meantime.
    */
   public function decide(int $nid, int $vid, array $ids, string $decision, string $reviewer): int {
-    return $ids ? (int) $this->database->update(self::TABLE)
-      ->fields(['decision' => $decision, 'reviewer' => $reviewer])
+    $known = $ids ? $this->database->select(self::TABLE, 'f')->fields('f', ['id'])
       ->condition('nid', $nid)
       ->condition('vid', $vid)
       ->condition('id', $ids, 'IN')
-      ->execute() : 0;
+      ->orderBy('id')
+      ->execute()
+      ->fetchCol() : [];
+    foreach (array_chunk(array_map(intval(...), $known), self::BATCH) as $chunk) {
+      $number = $this->database->insert(self::DECISIONS)->fields([
+        'uuid' => $this->uuid->generate(),
+        'nid' => $nid,
+        'figures' => Json::encode($chunk),
+        'decision' => $decision,
+        'reviewer' => $reviewer,
+      ])->execute();
+      $this->database->update(self::TABLE)
+        ->fields(['decision' => $decision, 'decision_number' => $number])
+        ->condition('nid', $nid)
+        ->condition('id', $chunk, 'IN')
+        ->execute();
+    }
+    return count($known);
   }
 
   /**
-   * Returns the decisions that the engine has not heard of.
+   * Returns the decisions that the engine has not heard of, oldest first.
    *
-   * @return array<int, array{int[], string, string}>
-   *   IDs of up to 100 figures, the decision and the UUID of the user.
+   * @return \Drupal\nuruiq_ingestion\FigureDecision[]
+   *   The decisions.
    */
   public function pending(int $nid): array {
-    $groups = [];
-    $rows = $this->database->select(self::TABLE, 'f')
-      ->fields('f', ['id', 'decision', 'reviewer'])
+    $rows = $this->database->select(self::DECISIONS, 'd')
+      ->fields('d', ['number', 'uuid', 'figures', 'decision', 'reviewer'])
       ->condition('nid', $nid)
-      ->isNotNull('decision')
-      ->orderBy('id')
+      ->orderBy('number')
       ->execute();
-    foreach ($rows as $row) {
-      $groups[$row->decision . $row->reviewer][] = $row;
-    }
     $decisions = [];
-    foreach ($groups as $group) {
-      foreach (array_chunk($group, 100) as $chunk) {
-        $decisions[] = [
-          array_map(static fn (\stdClass $row): int => (int) $row->id, $chunk),
-          $chunk[0]->decision,
-          $chunk[0]->reviewer,
-        ];
-      }
+    foreach ($rows as $row) {
+      $decisions[] = new FigureDecision((int) $row->number, $row->uuid, Json::decode($row->figures), $row->decision, $row->reviewer);
     }
     return $decisions;
   }
 
   /**
-   * Records that the engine knows a decision, unless there is another by now.
+   * Records that the engine knows a decision. There can be a later one.
    */
-  public function decided(int $nid, array $ids, string $decision, string $reviewer): void {
-    $this->database->update(self::TABLE)
-      ->fields(['status' => $decision, 'decision' => NULL, 'reviewer' => NULL])
-      ->condition('nid', $nid)
-      ->condition('id', $ids, 'IN')
-      ->condition('decision', $decision)
-      ->condition('reviewer', $reviewer)
-      ->execute();
+  public function decided(int $nid, FigureDecision $decision): void {
+    $transaction = $this->database->startTransaction();
+    try {
+      $this->database->update(self::TABLE)
+        ->fields(['status' => $decision->decision])
+        ->condition('nid', $nid)
+        ->condition('id', $decision->ids, 'IN')
+        ->execute();
+      $this->database->update(self::TABLE)
+        ->fields(['decision' => NULL, 'decision_number' => NULL])
+        ->condition('nid', $nid)
+        ->condition('decision_number', $decision->number)
+        ->execute();
+      $this->database->delete(self::DECISIONS)->condition('number', $decision->number)->execute();
+    }
+    catch (\Exception $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
   }
 
 }

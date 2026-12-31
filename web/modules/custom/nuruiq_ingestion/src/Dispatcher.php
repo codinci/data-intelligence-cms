@@ -21,6 +21,8 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 final class Dispatcher {
 
   private const int MAX_SEND_ATTEMPTS = 10;
+  // Many more than the figures that are copied fill.
+  private const int MAX_PAGES = 100;
   private const string LOCK = 'nuruiq_ingestion.dispatcher';
   // Longer than two requests may take, including their timeouts.
   private const float LOCK_SECONDS = 150.0;
@@ -87,9 +89,13 @@ final class Dispatcher {
         return;
       }
       if ($item->phase === Phase::Send || $item->phase === Phase::Reprocess) {
-        // While the engine still has the figures that they are about. If this
-        // fails, the page asks people to look again.
-        $this->passOn($item, $node);
+        // While the engine still has the figures that they are about. If it
+        // refuses them, the page asks people to look again.
+        $response = $this->passOn($item, $node);
+        if ($response?->mayPass()) {
+          $this->retryOrFail($item, $response->errorCode());
+          return;
+        }
       }
       match ($item->phase) {
         Phase::Send => $this->send($item, $node),
@@ -219,12 +225,17 @@ final class Dispatcher {
       $this->fail($item, 'revision_outdated');
       return;
     }
+    $warnings = $response->warnings();
+    $searched = is_array($response->data['observations'] ?? NULL);
+    if (!$searched && !in_array('domain_unsupported', $warnings, TRUE)) {
+      // An engine that is older than the figures does not say so.
+      $warnings[] = 'figures_not_searched';
+    }
     match ($status) {
       ProcessingStatus::Failed => $this->fail($item, is_string($response->data['error_code'] ?? NULL) ? $response->data['error_code'] : 'unknown', $response->errorDetail()),
-      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => is_array($response->data['observations'] ?? NULL)
-        ? $this->outbox->advance($item, Phase::Figures, status: $status, warnings: $response->warnings())
-        // Nobody looked for figures.
-        : $this->finish($item, [], $response->warnings(), $status),
+      ProcessingStatus::Completed, ProcessingStatus::NeedsReview => $searched
+        ? $this->outbox->advance($item, Phase::Figures, $attempts, status: $status, warnings: $warnings)
+        : $this->finish($item, [], $warnings, $status),
       default => $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), $status),
     };
   }
@@ -234,6 +245,7 @@ final class Dispatcher {
    */
   private function fetch(OutboxItem $item, NodeInterface $node): void {
     $figures = [];
+    $pages = 0;
     $warnings = $item->warnings;
     // If there are too many, those are missing that need nobody.
     foreach (Figures::STATUSES as $status) {
@@ -248,16 +260,19 @@ final class Dispatcher {
           $this->withoutFigures($item, $response);
           return;
         }
-        if (($response->data['revision_id'] ?? NULL) !== $item->vid) {
-          $this->outbox->advance($item, Phase::Poll, warnings: $warnings);
+        $revision = $response->data['revision_id'] ?? NULL;
+        $found = $response->figures($status, $after);
+        if (($response->data['document_uuid'] ?? NULL) !== $node->uuid() || !is_int($revision) || $found === NULL || ++$pages > self::MAX_PAGES) {
+          $this->finish($item, [], [...$item->warnings, 'figures_unavailable']);
           return;
         }
-        $found = $response->figures();
+        if ($revision !== $item->vid) {
+          // Slower each time, in case the engine contradicts itself.
+          $attempts = $item->attempts + 1;
+          $this->outbox->advance($item, Phase::Poll, $attempts, $this->pollDelay($attempts), warnings: $warnings);
+          return;
+        }
         $after = $response->data['next'] ?? NULL;
-        if ($found === NULL || !($after === NULL || is_int($after))) {
-          $this->finish($item, [], [...$warnings, 'figures_unavailable']);
-          return;
-        }
         array_push($figures, ...$found);
         if (count($figures) > Figures::MAX || ($after !== NULL && count($figures) === Figures::MAX)) {
           $figures = array_slice($figures, 0, Figures::MAX);
@@ -280,27 +295,34 @@ final class Dispatcher {
     elseif ($response->code === 409 || $response->code === 422) {
       $this->outbox->advance($item, Phase::Figures, warnings: $item->warnings);
     }
+    elseif ($response->errorCode() === 'unknown_document') {
+      $this->outbox->advance($item, Phase::Send, status: ProcessingStatus::Queued);
+    }
     else {
-      $this->withoutFigures($item, $response);
+      // Also if it refuses the key: what people decided must not get lost.
+      $this->retryOrFail($item, $response->errorCode());
     }
   }
 
   /**
-   * Tells the engine what people decided.
+   * Tells the engine what people decided, in the order in which they did.
    *
    * @return \Drupal\nuruiq_ingestion\EngineResponse|null
-   *   The answer if it was a refusal.
+   *   The answer if it was not a success.
    */
   private function passOn(OutboxItem $item, NodeInterface $node): ?EngineResponse {
-    foreach ($this->figures->pending($item->nid) as [$ids, $decision, $reviewer]) {
+    foreach ($this->figures->pending($item->nid) as $decision) {
       if (!$this->lock->acquire(self::LOCK, self::LOCK_SECONDS)) {
         return new EngineResponse(0);
       }
-      $response = $this->engine->review((string) $node->uuid(), $ids, $decision, $reviewer, $item->correlationId);
+      $response = $this->engine->review((string) $node->uuid(), $decision, $item->correlationId);
       if ($response->code !== 200) {
         return $response;
       }
-      $this->figures->decided($item->nid, $ids, $decision, $reviewer);
+      if (!$response->hasCounts()) {
+        return EngineResponse::invalid();
+      }
+      $this->figures->decided($item->nid, $decision);
     }
     return NULL;
   }

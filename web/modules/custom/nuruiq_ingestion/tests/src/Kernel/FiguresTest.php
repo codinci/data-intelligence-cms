@@ -6,8 +6,8 @@ namespace Drupal\Tests\nuruiq_ingestion\Kernel;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Serialization\Json;
+use Drupal\Core\Form\EnforcedResponseException;
 use Drupal\Core\Form\FormState;
-use Drupal\Core\Form\FormStateInterface;
 use Drupal\file\Entity\File;
 use Drupal\node\NodeInterface;
 use Drupal\nuruiq_ingestion\Controller\DocumentsController;
@@ -34,6 +34,11 @@ use Symfony\Component\HttpFoundation\Request;
 #[RunTestsInSeparateProcesses]
 #[ShareEnvironment]
 final class FiguresTest extends ExportedConfigTestBase {
+
+  /**
+   * How the engine confirms a decision.
+   */
+  private const array COUNTS = ['accepted' => 0, 'needs_review' => 0, 'confirmed' => 1, 'rejected' => 0];
 
   /**
    * Prepared answers of the engine.
@@ -70,9 +75,21 @@ final class FiguresTest extends ExportedConfigTestBase {
     $time->method('getCurrentTime')->willReturnCallback(fn (): int => $this->now);
     $time->method('getRequestTime')->willReturnCallback(fn (): int => $this->now);
     $this->container->set('datetime.time', $time);
-    foreach (['nuruiq_outbox', 'nuruiq_figure', 'nuruiq_processing_status'] as $table) {
+    foreach (['nuruiq_outbox', 'nuruiq_figure', 'nuruiq_figure_decision', 'nuruiq_processing_status'] as $table) {
       $this->container->get('database')->truncate($table)->execute();
     }
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function resetEnvironment(): void {
+    // Drupal creates it for a form that is sent with a mistake.
+    $schema = $this->container->get('database')->schema();
+    if ($schema->tableExists('key_value_expire')) {
+      $schema->dropTable('key_value_expire');
+    }
+    parent::resetEnvironment();
   }
 
   /**
@@ -201,24 +218,37 @@ final class FiguresTest extends ExportedConfigTestBase {
   }
 
   /**
-   * Sends the form with some figures ticked.
+   * Sends the form with some figures ticked, as a browser does.
+   *
+   * @return string
+   *   The page, if the form was not accepted.
    */
-  private function decide(UserInterface $account, NodeInterface $node, array $ids, string $decision, ?callable $meanwhile = NULL): FormStateInterface {
-    $this->visit($account, '/node/' . $node->id() . '/figures');
-    $state = (new FormState())->addBuildInfo('args', [$node]);
+  private function decide(UserInterface $account, NodeInterface $node, array $ids, string $decision, ?callable $meanwhile = NULL, ?string $token = NULL): string {
+    $path = '/node/' . $node->id() . '/figures';
+    $this->visit($account, $path);
     $builder = $this->container->get('form_builder');
-    $form = $builder->buildForm(FiguresForm::class, $state);
-    $state->setValue('figures', array_combine($ids, $ids));
-    $state->setTriggeringElement(['#name' => $decision]);
+    $form = $builder->getForm(FiguresForm::class, $node);
     if ($meanwhile) {
       $meanwhile();
     }
-    $object = $state->getFormObject();
-    $object->validateForm($form, $state);
-    if (!$state->getErrors()) {
-      $object->submitForm($form, $state);
+    $request = Request::create($path, 'POST', [
+      'form_id' => 'nuruiq_ingestion_figures',
+      'form_token' => $token ?? $this->container->get('csrf_token')->get($form['#token']),
+      'figures' => array_combine($ids, $ids),
+      $decision => $decision === 'confirmed' ? 'Confirm' : 'Reject',
+    ]);
+    $request->setSession($this->container->get('session'));
+    $this->container->get('request_stack')->push($request);
+    $state = new FormState();
+    $state->clearErrors();
+    $state->addBuildInfo('args', [$node]);
+    try {
+      $form = $builder->buildForm(FiguresForm::class, $state);
     }
-    return $state;
+    catch (EnforcedResponseException) {
+      return '';
+    }
+    return implode(' ', $state->getErrors()) . ' ' . $this->container->get('renderer')->renderInIsolation($form);
   }
 
   /**
@@ -257,7 +287,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->assertStringContainsString('1,003 mm', $html);
     $this->assertStringContainsString('&lt;b&gt;8&lt;/b&gt;', $html);
     $this->assertStringContainsString('No period', $html);
-    $this->assertStringContainsString('Update 1,003 mm, 2020', $html);
+    $this->assertStringContainsString('Update 1,003 mm, Annual rainfall, 2020, Kenya', $html);
     $this->assertStringContainsString('The value is approximate.', $html);
     $this->assertStringContainsString('Not the whole text was searched', $html);
     // Those that wait for a person come alone at first.
@@ -286,13 +316,13 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->assertSame(['confirmed' => 1, 'rejected' => 2], $this->counts($node));
     $this->assertStringContainsString('Being saved', $this->page('editor', $node));
 
-    $this->answer(['counts' => []]);
-    $this->answer(['counts' => []]);
+    $this->answer(['counts' => self::COUNTS]);
+    $this->answer(['counts' => self::COUNTS]);
     $this->dispatch();
     $this->assertSame([
       ['ids' => [1], 'decision' => 'confirmed', 'reviewer' => $editor->uuid()],
       ['ids' => [2, 3], 'decision' => 'rejected', 'reviewer' => $reviewer->uuid()],
-    ], $this->bodies('/review'));
+    ], array_map(static fn (array $body): array => array_diff_key($body, ['decision_id' => 0]), $this->bodies('/review')));
     $this->assertSame(['confirmed' => 1, 'rejected' => 2], $this->counts($node));
     $this->assertStringNotContainsString('Being saved', $this->page('editor', $node));
     $this->dispatch(86400);
@@ -308,9 +338,11 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->answer([], 503);
     $this->dispatch();
     $this->assertSame(['confirmed' => 1], $this->counts($node));
-    $this->answer(['counts' => []]);
+    $this->answer(['counts' => self::COUNTS]);
     $this->dispatch(3600);
-    $this->assertCount(2, $this->bodies('/review'));
+    [$first, $second] = $this->bodies('/review');
+    // So that the engine does not store it twice if only its answer got lost.
+    $this->assertSame($first, $second);
     $this->assertStringNotContainsString('Being saved', $this->page('editor', $node));
   }
 
@@ -335,7 +367,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $node = $this->createWithFigures([self::figure(1)]);
     $this->decide($this->accountWithRole('editor'), $node, [1], 'rejected');
     $this->container->get(Outbox::class)->retry((int) $node->id());
-    $this->answer(['counts' => []]);
+    $this->answer(['counts' => self::COUNTS]);
     $this->answerDone($node);
     $this->dispatch();
     $this->answerFigures($node, [self::figure(4, 'rejected')]);
@@ -349,40 +381,174 @@ final class FiguresTest extends ExportedConfigTestBase {
    */
   public function testDecisionAboutAnotherReadingIsRefused(): void {
     $node = $this->createWithFigures([self::figure(1)]);
-    $state = $this->decide($this->accountWithRole('editor'), $node, [1], 'confirmed', fn () => $this->container->get(Outbox::class)->retry((int) $node->id()));
-    $this->assertSame([], $state->getErrors());
+    $editor = $this->accountWithRole('editor');
+    $this->assertSame('', $this->decide($editor, $node, [1], 'confirmed', fn () => $this->container->get(Outbox::class)->retry((int) $node->id())));
     $this->assertSame(['needs_review' => 1], $this->counts($node));
     $this->assertCount(1, $this->container->get('messenger')->messagesByType('warning'));
     $this->assertStringContainsString('The document is being read.', $this->page('editor', $node));
-    $this->assertNotSame([], $this->decide($this->accountWithRole('editor'), $node, [], 'confirmed')->getErrors());
+  }
+
+  /**
+   * Requests that no page offers change nothing.
+   */
+  public function testForgedDecisions(): void {
+    $node = $this->createWithFigures([self::figure(1)]);
+    $other = $this->createWithFiguresAfter($node, FALSE);
+    $editor = $this->accountWithRole('editor');
+    $this->assertStringContainsString('Select at least one figure', $this->decide($editor, $node, [], 'confirmed'));
+    $this->assertStringContainsString('outdated', $this->decide($editor, $node, [1], 'confirmed', token: 'wrong'));
+    $this->decide($this->accountWithRole('researcher'), $node, [1], 'confirmed');
+    // A figure of another document.
+    $this->decide($editor, $node, [2, 99], 'confirmed');
+    $this->assertSame(['needs_review' => 1], $this->counts($node));
+    $this->assertSame(['needs_review' => 1], $this->counts($other));
+    // Somebody else was faster, so the list is another one by now. The last
+    // decision counts.
+    $this->decide($editor, $node, [1], 'rejected', fn () => $this->container->get(Outbox::class)->review((int) $node->id(), (int) $node->getRevisionId(), [1], 'confirmed', 'somebody'));
+    $this->assertSame(['rejected' => 1], $this->counts($node));
+  }
+
+  /**
+   * The engine hears of each decision, in their order.
+   */
+  public function testEachDecisionIsKept(): void {
+    $node = $this->createWithFigures([self::figure(1), self::figure(2)]);
+    $this->decide($this->accountWithRole('editor'), $node, [1, 2], 'rejected');
+    $this->decide($this->accountWithRole('reviewer'), $node, [1], 'confirmed');
+    $this->answer(['counts' => self::COUNTS]);
+    $this->answer([], 503);
+    $this->dispatch();
+    $this->assertSame(['confirmed' => 1, 'rejected' => 1], $this->counts($node));
+    $this->assertSame(1, substr_count($this->page('editor', $node, ['show' => 'all']), 'Being saved'));
+    $this->answer(['counts' => self::COUNTS]);
+    $this->dispatch(3600);
+    $this->assertSame(['rejected', 'confirmed', 'confirmed'], array_column($this->bodies('/review'), 'decision'));
+    $this->assertSame(['confirmed' => 1, 'rejected' => 1], $this->counts($node));
+    $this->assertStringNotContainsString('Being saved', $this->page('editor', $node, ['show' => 'all']));
+  }
+
+  /**
+   * A document is not read again before the engine has the decisions.
+   */
+  public function testReadingAgainWaitsForDecisions(): void {
+    $node = $this->createWithFigures([self::figure(1)]);
+    $this->decide($this->accountWithRole('editor'), $node, [1], 'rejected');
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $sent = count($this->sent);
+    $this->answer([], 503);
+    $this->dispatch();
+    // Not every success is from the engine.
+    $this->answer(['unexpected' => TRUE]);
+    $this->dispatch(3600);
+    $this->assertCount($sent + 2, $this->sent);
+    $this->assertCount(2, $this->bodies('/review'));
+    $this->answer(['counts' => self::COUNTS]);
+    $this->answerDone($node);
+    $this->dispatch(3600);
+    $this->assertCount(0, $this->engine);
+  }
+
+  /**
+   * A refused key does not cost what people decided.
+   */
+  public function testDecisionsSurviveRefusal(): void {
+    $node = $this->createWithFigures([self::figure(1)]);
+    $this->decide($this->accountWithRole('editor'), $node, [1], 'rejected');
+    $this->answer(['type' => 'urn:nuruiq:problem:unauthorized'], 401);
+    $this->dispatch();
+    $this->answer(['counts' => self::COUNTS]);
+    $this->dispatch(3600);
+    $this->assertSame(['rejected' => 1], $this->counts($node));
+    $this->assertSame([], $this->warnings($node));
+  }
+
+  /**
+   * Answers that make no sense are not stored, and not asked for forever.
+   */
+  public function testInvalidAnswers(): void {
+    $node = $this->createDocument();
+    $right = [
+      'document_uuid' => $node->uuid(),
+      'revision_id' => (int) $node->getRevisionId(),
+      'items' => [self::figure(3)],
+      'next' => NULL,
+    ];
+    foreach ([
+      ['document_uuid' => '00000000-0000-4000-8000-000000000000'],
+      ['revision_id' => NULL],
+      ['items' => [['id' => 'x']]],
+      ['items' => [self::figure(3, 'accepted')]],
+      ['items' => [self::figure(3), self::figure(3)]],
+      ['items' => [], 'next' => 0],
+      ['next' => 2],
+      ['next' => 'x'],
+    ] as $wrong) {
+      $this->answerDone($node);
+      $this->dispatch();
+      $this->answer($wrong + $right);
+      $this->dispatch();
+      $this->assertSame([], $this->counts($node));
+      $this->assertSame(['figures_unavailable'], $this->warnings($node));
+      $this->dispatch(86400);
+      $this->assertCount(0, $this->engine);
+      $this->container->get(Outbox::class)->retry((int) $node->id());
+    }
+    // An engine that contradicts itself is asked less and less often.
+    $this->answerDone($node);
+    $this->dispatch();
+    $this->answer(['revision_id' => 1000] + $right);
+    $this->dispatch();
+    $sent = count($this->sent);
+    $this->dispatch();
+    $this->assertCount($sent, $this->sent);
   }
 
   /**
    * Another document only shows up for those who may see it.
    */
   public function testConflictsKeepSecrets(): void {
-    $open = $this->createDocument('Open report');
-    $secret = $this->createDocument('Secret report', 'restricted');
-    $this->container->get('database')->truncate('nuruiq_outbox')->execute();
+    $open = $this->createWithFigures([self::figure(11), self::figure(12, more: ['value' => '1011'])], 'Open report');
+    $secret = $this->createWithFigures([self::figure(21)], 'Secret report', 'restricted');
+    $conflict = static fn (string $uuid, int $id): array => [
+      'document_uuid' => $uuid,
+      'id' => $id,
+      'value' => '777',
+      'unit' => 'mm',
+    ];
     $node = $this->createWithFigures([
       self::figure(1, more: [
         'conflicts' => [
-          ['document_uuid' => $open->uuid(), 'value' => '555', 'unit' => 'mm'],
-          ['document_uuid' => $open->uuid(), 'value' => '555', 'unit' => 'mm'],
-          ['document_uuid' => $secret->uuid(), 'value' => '777', 'unit' => 'mm'],
-          ['document_uuid' => '00000000-0000-4000-8000-000000000000', 'value' => '888', 'unit' => 'mm'],
+          $conflict($open->uuid(), 11),
+          $conflict($open->uuid(), 12),
+          $conflict($open->uuid(), 13),
+          $conflict($secret->uuid(), 21),
+          $conflict('00000000-0000-4000-8000-000000000000', 31),
         ],
       ]),
     ]);
     $html = $this->page('researcher', $node);
-    $this->assertSame(1, substr_count($html, '555'));
+    $this->assertSame(1, substr_count($html, '1,011 mm'));
     $this->assertStringContainsString('Open report', $html);
-    foreach (['777', 'Secret report', '888'] as $hidden) {
-      $this->assertStringNotContainsString($hidden, $html);
-    }
+    $this->assertStringNotContainsString('1,021', $html);
+    $this->assertStringNotContainsString('Secret report', $html);
     $html = $this->page('reviewer', $node);
+    $this->assertStringContainsString('1,021 mm', $html);
     $this->assertStringContainsString('Secret report', $html);
-    $this->assertStringNotContainsString('888', $html);
+    // Only what the other document says itself is shown.
+    $this->assertStringNotContainsString('777', $html);
+
+    // Rejected figures contradict nothing.
+    $review = fn (NodeInterface $of, array $ids) => $this->container->get(Outbox::class)->review((int) $of->id(), (int) $of->getRevisionId(), $ids, 'rejected', 'somebody');
+    $review($open, [11, 12]);
+    $this->assertStringNotContainsString('Open report', $this->page('reviewer', $node));
+
+    // A new edition is for everybody, but what the old one said is not.
+    $secret->set('field_access_level', 'public');
+    $this->publishChanges($secret);
+    $this->assertStringNotContainsString('1,021', $this->page('researcher', $node));
+    $this->assertStringNotContainsString('1,021', $this->page('reviewer', $node));
+    $review($node, [1]);
+    $this->assertStringNotContainsString('says', $this->page('reviewer', $node, ['show' => 'all']));
   }
 
   /**
@@ -395,7 +561,10 @@ final class FiguresTest extends ExportedConfigTestBase {
     $may = fn (string $role, NodeInterface $node): bool => $this->container->get('access_manager')->checkNamedRoute('nuruiq_ingestion.figures', ['node' => $node->id()], $this->accountWithRole($role));
     foreach (['editor' => TRUE, 'reviewer' => TRUE, 'researcher' => FALSE] as $role => $decides) {
       $this->assertTrue($may($role, $node));
-      $this->assertSame($decides, str_contains($this->page($role, $node), 'value="Confirm"'));
+      $html = $this->page($role, $node);
+      $this->assertSame($decides, str_contains($html, 'value="Confirm"'));
+      // Each column has its header.
+      $this->assertSame(substr_count($html, '</th>'), substr_count($html, '</td>'));
     }
     $this->assertFalse($may('authenticated', $node));
     $this->assertFalse($may('researcher', $secret));
@@ -419,8 +588,10 @@ final class FiguresTest extends ExportedConfigTestBase {
   /**
    * Creates another document once the outbox is empty.
    */
-  private function createWithFiguresAfter(NodeInterface $node): NodeInterface {
-    $this->container->get('database')->delete('nuruiq_outbox')->condition('nid', $node->id())->execute();
+  private function createWithFiguresAfter(NodeInterface $node, bool $forget = TRUE): NodeInterface {
+    if ($forget) {
+      $this->container->get('database')->delete('nuruiq_outbox')->condition('nid', $node->id())->execute();
+    }
     return $this->createWithFigures([self::figure(2)]);
   }
 
@@ -447,9 +618,15 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->container->get(Outbox::class)->retry((int) $node->id());
     $this->answerDone($node);
     $this->dispatch();
-    $this->answer(['revision_id' => (int) $node->getRevisionId(), 'items' => [['id' => 'x']], 'next' => NULL]);
+    $this->answer(['type' => 'urn:nuruiq:problem:unauthorized'], 401);
     $this->dispatch();
     $this->assertSame(['figures_unavailable'], $this->warnings($node));
+
+    // An engine that is older than the figures.
+    $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answerDone($node, FALSE);
+    $this->dispatch();
+    $this->assertStringContainsString('Nobody has looked for figures', $this->page('editor', $node));
   }
 
   /**
@@ -460,6 +637,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->answerDone($node);
     for ($start = 1; $start <= Figures::MAX; $start += 100) {
       $this->answer([
+        'document_uuid' => $node->uuid(),
         'revision_id' => (int) $node->getRevisionId(),
         'items' => array_map(self::figure(...), range($start, $start + 99)),
         'next' => $start + 99,

@@ -51,25 +51,51 @@ final readonly class EngineResponse {
   }
 
   /**
+   * Returns an answer for one that makes no sense, as a proxy may give.
+   */
+  public static function invalid(): self {
+    return new self(502, ['type' => 'urn:nuruiq:problem:invalid_response']);
+  }
+
+  /**
+   * Whether the answer counts the figures of a document by status.
+   */
+  public function hasCounts(): bool {
+    $counts = $this->data['counts'] ?? NULL;
+    return is_array($counts) && array_all(Figures::STATUSES, static fn (string $status): bool => is_int($counts[$status] ?? NULL));
+  }
+
+  /**
    * Returns one page of figures, with what the CMS needs of them.
+   *
+   * @param string $asked
+   *   The status that all of them have.
+   * @param int $after
+   *   The last figure of the page before.
    *
    * @return array[]|null
    *   The figures, or nothing if the answer makes no sense.
    */
-  public function figures(): ?array {
+  public function figures(string $asked, int $after): ?array {
     $figures = [];
+    $last = $after;
     foreach (is_array($this->data['items'] ?? NULL) ? $this->data['items'] : [NULL] as $item) {
       $id = is_array($item) ? $item['id'] ?? NULL : NULL;
-      if (!is_int($id) || $id < 1 || !in_array($item['status'] ?? NULL, Figures::STATUSES, TRUE)) {
+      if (!is_int($id) || $id <= $last || ($item['status'] ?? NULL) !== $asked) {
         return NULL;
       }
+      $last = $id;
       $conflicts = [];
       foreach (is_array($item['conflicts'] ?? NULL) ? $item['conflicts'] : [] as $conflict) {
-        $conflicts[] = self::texts($conflict, ['document_uuid', 'value', 'unit']);
+        if (is_int($conflict['id'] ?? NULL) && is_string($conflict['document_uuid'] ?? NULL)) {
+          // Only which one it is. What it says can change, and so can who may
+          // see it.
+          $conflicts[$conflict['document_uuid']][] = $conflict['id'];
+        }
       }
       $figures[] = [
         'id' => $id,
-        'status' => $item['status'],
+        'status' => $asked,
         'headings' => array_values(array_filter(is_array($item['headings'] ?? NULL) ? $item['headings'] : [], is_string(...))),
         'doubts' => array_values(array_filter(is_array($item['doubts'] ?? NULL) ? $item['doubts'] : [], is_string(...))),
         'page' => is_int($item['page'] ?? NULL) ? $item['page'] : NULL,
@@ -80,7 +106,9 @@ final readonly class EngineResponse {
         'conflicts' => $conflicts,
       ] + self::texts($item, ['measure', 'value', 'unit', 'quote']);
     }
-    return $figures;
+    // Otherwise the same page could come forever.
+    $next = $this->data['next'] ?? NULL;
+    return $next === NULL || ($figures && $next === $last) ? $figures : NULL;
   }
 
   /**

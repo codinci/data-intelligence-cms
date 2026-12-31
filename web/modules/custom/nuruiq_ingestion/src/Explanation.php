@@ -42,6 +42,7 @@ final class Explanation {
       'figures_incomplete',
       'figures_truncated',
       'figures_unavailable',
+      'figures_not_searched',
       'domain_unsupported',
       'decisions_lost',
     ], TRUE);
@@ -113,6 +114,7 @@ final class Explanation {
       'figures_incomplete' => new TranslatableMarkup('Not the whole text was searched for figures. It is too long or has too many of them.'),
       'figures_truncated' => new TranslatableMarkup('Not all figures are listed here. Those to check come first.'),
       'figures_unavailable' => new TranslatableMarkup('The figures could not be loaded. Process the document again.'),
+      'figures_not_searched' => new TranslatableMarkup('Nobody has looked for figures in this document yet. Process it again.'),
       'domain_unsupported' => new TranslatableMarkup('Nobody has defined yet which figures to look for in this domain.'),
       'decisions_lost' => new TranslatableMarkup('Some decisions about figures were lost, because the document was read again. Please check the figures.'),
       default => new TranslatableMarkup('Something else to check: @code', ['@code' => $code]),

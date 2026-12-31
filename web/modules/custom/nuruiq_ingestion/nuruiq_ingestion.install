@@ -79,7 +79,11 @@ function nuruiq_ingestion_schema(): array {
           'type' => 'varchar_ascii',
           'length' => 16,
         ],
-        'reviewer' => ['type' => 'varchar_ascii', 'length' => 128],
+        'decision_number' => [
+          'description' => 'The last decision about it in nuruiq_figure_decision.',
+          'type' => 'int',
+          'unsigned' => TRUE,
+        ],
         'data' => [
           'description' => 'What the engine says about the figure, as JSON.',
           'type' => 'text',
@@ -88,6 +92,28 @@ function nuruiq_ingestion_schema(): array {
         ],
       ],
       'primary key' => ['nid', 'id'],
+    ],
+    'nuruiq_figure_decision' => [
+      'description' => 'What people decided about figures, in this order, until the engine knows it.',
+      'fields' => [
+        'number' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+        'uuid' => [
+          'description' => 'Lets the engine recognise a decision that it has already.',
+          'type' => 'varchar_ascii',
+          'length' => 128,
+          'not null' => TRUE,
+        ],
+        'nid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+        'figures' => [
+          'description' => 'The IDs of the figures, as JSON.',
+          'type' => 'text',
+          'not null' => TRUE,
+        ],
+        'decision' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE],
+        'reviewer' => ['type' => 'varchar_ascii', 'length' => 128, 'not null' => TRUE],
+      ],
+      'primary key' => ['number'],
+      'indexes' => ['document' => ['nid', 'number']],
     ],
   ];
 }
@@ -149,8 +175,10 @@ function nuruiq_ingestion_update_11002(): void {
  */
 function nuruiq_ingestion_update_11003(): void {
   $schema = \Drupal::database()->schema();
-  if (!$schema->tableExists('nuruiq_figure')) {
-    $schema->createTable('nuruiq_figure', nuruiq_ingestion_schema()['nuruiq_figure']);
+  foreach (['nuruiq_figure', 'nuruiq_figure_decision'] as $table) {
+    if (!$schema->tableExists($table)) {
+      $schema->createTable($table, nuruiq_ingestion_schema()[$table]);
+    }
   }
   $done = \Drupal::database()->select('nuruiq_outbox', 'o')->fields('o', ['nid'])->condition('phase', 'done')->execute()->fetchCol();
   foreach ($done as $nid) {
