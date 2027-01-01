@@ -1,0 +1,18 @@
+nuruiq_portal.reader:
+  path: '/portal/reader'
+  defaults:
+    _controller: '\Drupal\nuruiq_portal\Controller\ReaderController::show'
+  methods: [GET]
+  requirements: &requirements
+    _user_is_logged_in: 'TRUE'
+  options: &options
+    # Never with the cookie of this site: another site could then call it.
+    _auth: ['oauth2']
+    no_cache: TRUE
+nuruiq_portal.sign_out:
+  path: '/portal/sign-out'
+  defaults:
+    _controller: '\Drupal\nuruiq_portal\Controller\ReaderController::signOut'
+  methods: [POST]
+  requirements: *requirements
+  options: *options

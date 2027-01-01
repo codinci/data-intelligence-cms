@@ -1,0 +1,15 @@
+uuid: e2a1b7a4-fb53-40a4-b5ae-592c5763f272
+langcode: en
+status: true
+dependencies: {  }
+id: portal
+name: portal
+description: 'Read what the person may read.'
+grant_types:
+  authorization_code:
+    status: true
+    description: ''
+umbrella: true
+parent: null
+granularity_id: null
+granularity_configuration: null

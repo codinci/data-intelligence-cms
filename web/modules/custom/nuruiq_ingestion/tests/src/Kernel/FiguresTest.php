@@ -160,6 +160,13 @@ final class FiguresTest extends ExportedConfigTestBase {
   }
 
   /**
+   * Queues what the engine says before it is asked to read a document again.
+   */
+  private function answerRegistered(NodeInterface $node): void {
+    $this->answerDone($node);
+  }
+
+  /**
    * Queues the figures of a document, one page for each status.
    */
   private function answerFigures(NodeInterface $node, array $figures): void {
@@ -399,6 +406,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->decide($this->accountWithRole('editor'), $node, [1], 'rejected');
     $this->container->get(Outbox::class)->retry((int) $node->id());
     $this->answer(['counts' => self::COUNTS]);
+    $this->answerRegistered($node);
     $this->answerDone($node);
     $this->dispatch();
     $this->answerFigures($node, [self::figure(4, 'rejected')]);
@@ -511,6 +519,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->container->get(Outbox::class)->retry((int) $node->id());
     $this->answer(['counts' => self::COUNTS]);
     $this->answer(['counts' => self::COUNTS]);
+    $this->answerRegistered($node);
     $this->answerDone($node);
     $this->dispatch();
     $this->answerFigures($node, [self::figure(4, 'rejected')]);
@@ -547,6 +556,7 @@ final class FiguresTest extends ExportedConfigTestBase {
       $this->dispatch(86400);
       $this->assertCount(0, $this->engine);
       $this->container->get(Outbox::class)->retry((int) $node->id());
+      $this->answerRegistered($node);
     }
     // Without "next", nobody knows whether there is more.
     $this->answerDone($node);
@@ -556,6 +566,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->assertSame(['figures_unavailable'], $this->warnings($node));
     // The pages disagree about how many there are.
     $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answerRegistered($node);
     $this->answerDone($node);
     $this->dispatch();
     $this->answer(self::listing($node, [self::figure(3)], 3, ['needs_review' => 3]));
@@ -564,6 +575,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->assertSame(['figures_unavailable'], $this->warnings($node));
     // One figure cannot have two statuses.
     $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answerRegistered($node);
     $this->answerDone($node);
     $this->dispatch();
     $counts = ['needs_review' => 1, 'accepted' => 1];
@@ -685,6 +697,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->assertStringContainsString('The figures could not be loaded.', $this->page('editor', $node));
 
     $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answerRegistered($node);
     $this->answerDone($node, FALSE, ['domain_unsupported']);
     $this->dispatch();
     $html = $this->page('editor', $node);
@@ -694,6 +707,7 @@ final class FiguresTest extends ExportedConfigTestBase {
     $this->assertCount(0, $this->engine);
 
     $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answerRegistered($node);
     $this->answerDone($node);
     $this->dispatch();
     $this->answer(['type' => 'urn:nuruiq:problem:unauthorized'], 401);
@@ -702,6 +716,7 @@ final class FiguresTest extends ExportedConfigTestBase {
 
     // An engine that is older than the figures.
     $this->container->get(Outbox::class)->retry((int) $node->id());
+    $this->answerRegistered($node);
     $this->answerDone($node, FALSE);
     $this->dispatch();
     $this->assertStringContainsString('Nobody has looked for figures', $this->page('editor', $node));

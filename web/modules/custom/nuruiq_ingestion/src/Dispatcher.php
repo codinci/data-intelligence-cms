@@ -162,14 +162,15 @@ final class Dispatcher {
   /**
    * Has the engine read a document again.
    *
-   * If the engine lacks the document or its file, it gets both. A document that
-   * it knew is not read then, so the question stays open.
+   * It gets the document first, in case it lacks it or its file, or the owner
+   * changed. That alone has nothing read again that it knew. If the file is
+   * gone here, the engine may still have it.
    */
   private function reprocess(OutboxItem $item, NodeInterface $node): void {
-    $response = $this->engine->reprocess((string) $node->uuid(), $item->vid, $item->correlationId);
-    if ($response->errorCode() === 'unknown_document') {
-      $response = $this->register($item, $node);
-      if ($response->code === 200) {
+    $response = is_readable((string) DocumentPayload::file($node)?->getFileUri()) ? $this->register($item, $node) : NULL;
+    if (!$response || $response->code === 200) {
+      $response = $this->engine->reprocess((string) $node->uuid(), $item->vid, $item->correlationId);
+      if ($response->errorCode() === 'unknown_document') {
         $item->attempts + 1 < self::MAX_SEND_ATTEMPTS
           ? $this->outbox->advance($item, Phase::Reprocess, $item->attempts + 1)
           : $this->fail($item, 'unknown_document');

@@ -11,6 +11,7 @@ Start it through `data-intelligence-infrastructure`. It needs MariaDB and the va
 | `config/sync` | Exported configuration, the source of truth for types, fields, roles and workflow |
 | `web/modules/custom/nuruiq_core` | Access grants, processing status, reference data, health check |
 | `web/modules/custom/nuruiq_ingestion` | Outbox, signed requests to the engine, retries, the page **Content → Processing**, and the figures of each document |
+| `web/modules/custom/nuruiq_portal` | Signing in to the portal: prepares the client and the keys, tells who a reader is |
 | `scripts/init-site.sh` | Installs an empty database or updates an existing site |
 | `web/sites/default/settings.php` | Reads every environment-specific value from the environment |
 | `vendor`, `web/core` | Installed by Composer in the image; not in Git |
@@ -38,6 +39,12 @@ Changing anything published starts a new draft, which goes through review while 
 The tab **Figures** of a published document lists what the engine found in it: value, unit, period, place, the original text, and what to check. An editor or reviewer confirms or rejects them. The decision counts here at once, and the worker passes it on. It is not taken while the document is being read, because the figures may change then. Another document that says something else is named, if the reader may see it. Only the document that was read last names it, until the other one is read again.
 
 The page shows a copy of up to 2,000 figures. The engine stays the authority. Conflicts with other documents are as they were when the figures were fetched, and only name documents that the user may see.
+
+## Signing in to the portal
+
+People use the same account there. The portal sends them here for the password and gets a token that can only read. The decision and the endpoints are in the `nuruiq` repository: `docs/adr/0009-signing-in.md` and `docs/api-contracts.md`.
+
+`dr nuruiq:portal` prepares it, and `init-site.sh` runs that at each start. The address and the secret of the portal come from the environment, so its client is not in `config/sync`. The user with the ID 1 has no rights beyond its role Administrator.
 
 ## Common tasks
 

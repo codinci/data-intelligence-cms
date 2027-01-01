@@ -1,0 +1,16 @@
+uuid: fc08c683-bc73-428c-8f3a-0daed9a13abb
+langcode: en
+status: true
+dependencies: {  }
+id: portal_restricted
+name: 'portal:restricted'
+description: 'Read restricted documents, for people who may.'
+grant_types:
+  authorization_code:
+    status: true
+    description: ''
+umbrella: false
+parent: portal
+granularity_id: permission
+granularity_configuration:
+  permission: 'view restricted documents'
